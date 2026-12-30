@@ -8,7 +8,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=assets/fea-tec.svg");
     println!("cargo:rerun-if-changed=src/core/theme/sizes/app_icon.rs");
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
-    let tree = usvg::Tree::from_data(include_bytes!("assets/fea-tec.svg"), &Default::default())?;
+    let tree = usvg::Tree::from_data(
+        include_bytes!("assets/fea-tec.svg"),
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )?;
     let rgba = render(&tree, app_icon::APP_ICON_SIZE);
     std::fs::write(out.join("fea-tec.rgba"), &rgba)?;
 

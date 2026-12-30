@@ -1,6 +1,10 @@
 # FEA Tec
 
+> Early development: code will change often and large refactors are expected at this stage.
+
 Rust desktop app for 3D structural FEA. Build models from nodes, frames, and shells; assign properties and loads; solve load cases; inspect results in the same viewport.
+
+![FEA Tec screenshot](screenshots/image.png)
 
 ## Run
 
@@ -55,3 +59,15 @@ cargo run
 
 - **Edits:** properties save through `model_ops` and record in `history` for undo/redo.
 - **Analysis:** model JSON (`bridge.json`) stays separate from HDF5 results (`bridge.h5`); solver verifies the saved snapshot and writes displacements, reactions, and shell resultants; reopening checks fingerprint, load cases, and dimensions before attaching results.
+
+## Libraries
+
+- `iced` — desktop UI framework, SVG rendering, and `wgpu`-backed 3D CAD viewport.
+- `futures-signals` — reactive state signals (`Mutable`, `ReadOnlyMutable`) driving one-way UI updates.
+- `faer` — sparse matrix storage and Cholesky factorization for the FEM solver.
+- `spade` — constrained Delaunay triangulation for cross-section meshing.
+- `hdf5-writer` / `hdf5-reader` — binary HDF5 I/O for analysis results (`.h5`).
+- `serde` / `serde_json` — project model serialization (`.json`) and solver payloads.
+- `rfd` — native OS Open and Save As file dialogs.
+- `tempfile` — temporary files for safe solver job and output handling.
+- `resvg`, `ico`, `winresource` (build) — rasterize the SVG app icon and embed it on Windows.

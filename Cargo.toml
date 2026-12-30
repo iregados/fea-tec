@@ -17,10 +17,10 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 spade = "2.15"
 
 [build-dependencies]
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.51.0", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
-ico = "0.5"
+ico = "0.6.0"
 winresource = "0.1"
 
 [lints.rust]
