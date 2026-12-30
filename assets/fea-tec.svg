@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>FEA Tec</title>
+  <g transform="translate(5 0) skewX(-9)">
+    <path fill="#24467C" d="M28 10 48 28V118H28Z"/>
+    <path fill="#3568B3" d="M28 48H96V66H48Z"/>
+    <path fill="#5B9BF0" d="M28 10H110V28H48Z"/>
+    <path fill="#3568B3" d="M76.5 91H92.5V118H76.5Z"/>
+    <path fill="#7BB4FA" d="M59 76H110V91H59Z"/>
+  </g>
+</svg>

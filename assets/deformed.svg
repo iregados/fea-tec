@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{accent}" stroke-width="{stroke}" stroke-linecap="round">
+  <path d="M3 6h18" stroke-dasharray="2 3"/>
+  <path d="M3 6C7 21 17 21 21 6"/>
+  <g fill="{panel}"><circle cx="3" cy="6" r="2"/><circle cx="21" cy="6" r="2"/></g>
+</svg>

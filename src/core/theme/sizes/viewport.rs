@@ -1,0 +1,13 @@
+pub(crate) const DEFAULT_PIXELS_PER_UNIT: f64 = 32.0;
+pub(crate) const CAMERA_FIT_RATIO: f64 = 0.9;
+pub(crate) const NODE_RADIUS: f32 = 5.0;
+pub(crate) const FRAME_HALF_WIDTH: f32 = 1.25;
+pub(crate) const DEFORMATION_RATIO: f64 = 0.08;
+pub(crate) const DIAGRAM_RATIO: f64 = 0.12;
+pub(crate) const FRAME_HOVER_RADIUS: f32 = 8.0;
+pub(crate) const NODE_SNAP_RADIUS: f32 = 3.0 * NODE_RADIUS;
+pub(crate) const MIN_GRID_SPACING: f64 = 24.0;
+pub(crate) const MAJOR_GRID_INTERVAL: u32 = 5;
+pub(crate) const LABEL_OFFSET: f32 = 2.0 * NODE_RADIUS;
+pub(crate) const LABEL_LINE_HEIGHT: f32 = 16.0;
+pub(crate) const SHELL_CONTOUR_BANDS: usize = 12;

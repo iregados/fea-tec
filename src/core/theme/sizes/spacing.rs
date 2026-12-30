@@ -1,0 +1,11 @@
+pub(crate) const NAV_GAP: f32 = 4.0;
+pub(crate) const TOOL_GAP: f32 = 5.0;
+pub(crate) const FIELD_GAP: f32 = 10.0;
+pub(crate) const INSET: f32 = 12.0;
+pub(crate) const HEADER_GAP: f32 = 6.0;
+pub(crate) const CONTROL_GAP: f32 = 16.0;
+pub(crate) const RUN_REPORT_GAP: f32 = 48.0;
+const BAR_INSET: f32 = 22.0;
+pub(crate) const HEADER_PADDING: [f32; 2] = [10.0, BAR_INSET];
+pub(crate) const STATUS_PADDING: [f32; 2] = [8.0, BAR_INSET];
+pub(crate) const SIDEBAR_PADDING: [f32; 2] = [14.0, 10.0];

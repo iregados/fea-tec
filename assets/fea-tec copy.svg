@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>FEA Tec</title>
+  <rect width="128" height="128" rx="26" fill="#1C202A"/>
+  <g fill="none" stroke="#A7C5F5" stroke-width="1" stroke-linejoin="round" opacity=".4">
+    <path d="M12 72 36 43 70 42 93 18 116 40 110 73 88 101 54 93 20 109Z"/>
+    <path d="M12 72 48 68 80 64 110 73M36 43 48 68 20 109M54 93 48 68 70 42 80 64 54 93M88 101 80 64 116 40 70 42"/>
+  </g>
+  <g transform="translate(10 0) skewX(-9)">
+    <path fill="#E3E6F0" d="M36 25H94V35H47V55H82V65H47V103H36Z"/>
+    <path fill="#A7C5F5" d="M57 74H93V80H78.5V103H71.5V80H57Z"/>
+  </g>
+</svg>

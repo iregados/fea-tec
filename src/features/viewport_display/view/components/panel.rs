@@ -1,0 +1,34 @@
+use iced::widget::{container, opaque};
+use iced::{Element, border};
+
+use crate::core::components::scrollable;
+use crate::core::theme::{colors, sizes};
+
+fn panel_style(theme: &iced::Theme) -> container::Style {
+    let palette = colors::get(theme);
+    container::Style::default()
+        .background(palette.panel)
+        .border(
+            border::rounded(sizes::TOOL_RADIUS)
+                .width(sizes::DIVIDER)
+                .color(palette.line),
+        )
+}
+
+pub(super) fn pill_frame<'a>(content: impl Into<Element<'a, ()>>) -> Element<'a, ()> {
+    opaque(
+        container(content)
+            .padding(sizes::NAV_GAP)
+            .style(panel_style),
+    )
+}
+
+pub(super) fn popover_card<'a>(content: Element<'a, ()>) -> Element<'a, ()> {
+    opaque(
+        container(scrollable(content))
+            .width(sizes::DISPLAY_POPOVER_WIDTH)
+            .max_height(sizes::DISPLAY_POPOVER_MAX_HEIGHT)
+            .padding(sizes::INSET)
+            .style(panel_style),
+    )
+}
