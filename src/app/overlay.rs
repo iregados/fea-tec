@@ -1,10 +1,8 @@
-use futures_signals::signal::{Mutable, Signal};
-
-use crate::core::result_session::Output;
+use crate::features::output::Output;
 use crate::models::{
-    deformed::DeformedView,
-    frame_force::FrameForceView,
-    shell_force::ShellForceView,
+    output::deformed::DeformedView,
+    output::forces::frame_force::FrameForceView,
+    output::forces::shell_force::ShellForceView,
 };
 
 #[derive(Default)]
@@ -44,38 +42,36 @@ impl Overlay {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Overlays(Mutable<Overlay>);
+#[derive(Default)]
+pub(crate) struct Overlays(Overlay);
 
 impl Overlays {
-    pub(super) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.0.signal_ref(|_| ())
+    pub(crate) fn current(&self) -> &Overlay {
+        &self.0
     }
 
-    pub(crate) fn current(&self) -> impl std::ops::Deref<Target = Overlay> + '_ {
-        self.0.lock_ref()
+    pub(crate) fn loads(&mut self, show: bool) {
+        self.0 = if show { Overlay::Loads } else { Overlay::None };
     }
 
-    pub(crate) fn loads(&self, show: bool) {
-        self.0.set(if show { Overlay::Loads } else { Overlay::None });
+    pub(crate) fn deformed(&mut self, output: Output<DeformedView>) {
+        self.0 = Overlay::Deformed(output);
     }
 
-    pub(crate) fn deformed(&self, output: Output<DeformedView>) {
-        self.0.set(Overlay::Deformed(output));
+    pub(crate) fn frame_diagram(&mut self, output: Output<FrameForceView>) {
+        self.0 = Overlay::FrameDiagram(output);
     }
 
-    pub(crate) fn frame_diagram(&self, output: Output<FrameForceView>) {
-        self.0.set(Overlay::FrameDiagram(output));
+    pub(crate) fn shell_diagram(&mut self, output: Output<ShellForceView>) {
+        self.0 = Overlay::ShellDiagram(output);
     }
 
-    pub(crate) fn shell_diagram(&self, output: Output<ShellForceView>) {
-        self.0.set(Overlay::ShellDiagram(output));
-    }
-
-    pub(crate) fn clear_results(&self) {
-        let mut active = self.0.lock_mut();
-        if matches!(*active, Overlay::Deformed(_) | Overlay::FrameDiagram(_) | Overlay::ShellDiagram(_)) {
-            *active = Overlay::None;
+    pub(crate) fn clear_results(&mut self) {
+        if matches!(
+            self.0,
+            Overlay::Deformed(_) | Overlay::FrameDiagram(_) | Overlay::ShellDiagram(_)
+        ) {
+            self.0 = Overlay::None;
         }
     }
 }

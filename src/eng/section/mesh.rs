@@ -4,6 +4,8 @@ use std::fmt;
 use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
 use spade::{AngleLimit, ConstrainedDelaunayTriangulation, Point2, RefinementParameters, Triangulation};
 
+use crate::core::util::is_positive;
+
 // Near-zero area makes centroid, radius of gyration, and FEM Jacobian division unstable.
 pub(crate) const AREA_EPS: f64 = 1e-12;
 
@@ -84,7 +86,7 @@ pub(crate) fn generate(
     }
 
     let target_max_area = max_element_area.unwrap_or(bbox_area / 800.0);
-    if !target_max_area.is_finite() || target_max_area <= 0.0 {
+    if !is_positive(target_max_area) {
         return Err(SectionError::InvalidGeometry);
     }
 

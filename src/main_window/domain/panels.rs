@@ -1,22 +1,33 @@
 use super::Layout;
 use crate::core::theme::sizes;
+use crate::models::state::WindowState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::main_window) enum PanelEdge {
+pub(crate) enum PanelEdge {
     Tree,
     Properties,
 }
 
 impl Layout {
-    pub(in crate::main_window) fn panel_widths(&self, window_width: f32) -> (f32, f32) {
-        let properties = clamp_properties_width(
-            self.properties_width,
-            self.tree_width,
-            self.tree_open,
-            window_width,
+    /// Fit a copy so shrinking the window preserves the preferred panel widths.
+    pub(in crate::main_window) fn view_state(
+        &self,
+        (width, height): (f32, f32),
+        modal_open: bool,
+    ) -> WindowState {
+        let properties_width = clamp_properties_width(
+            self.state.properties_width,
+            self.state.tree_width,
+            self.state.tree_open,
+            width,
         );
-        let tree = clamp_tree_width(self.tree_width, properties, window_width);
-        (tree, properties)
+        WindowState {
+            height,
+            tree_open: self.state.tree_open,
+            tree_width: clamp_tree_width(self.state.tree_width, properties_width, width),
+            properties_width,
+            modal_open,
+        }
     }
 
     pub(in crate::main_window) fn resize_panel(
@@ -25,13 +36,14 @@ impl Layout {
         width: f32,
         window_width: f32,
     ) {
+        let state = &mut self.state;
         match edge {
             PanelEdge::Tree => {
-                self.tree_width = clamp_tree_width(width, self.properties_width, window_width);
+                state.tree_width = clamp_tree_width(width, state.properties_width, window_width);
             }
             PanelEdge::Properties => {
-                self.properties_width =
-                    clamp_properties_width(width, self.tree_width, self.tree_open, window_width);
+                state.properties_width =
+                    clamp_properties_width(width, state.tree_width, state.tree_open, window_width);
             }
         }
     }

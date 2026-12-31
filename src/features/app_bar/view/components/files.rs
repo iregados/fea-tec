@@ -1,18 +1,19 @@
 use iced::Element;
 use iced::widget::row;
 
-use super::FileAction;
+use super::{FileAction, Message};
 use crate::core::components::{Icon, action_button};
 use crate::core::theme::sizes;
 
-pub(super) fn view<'a>(
-    dark: bool,
-    file: Option<impl Fn(FileAction) + Copy + 'a>,
-) -> Element<'a, ()> {
+pub(super) fn view<'a>(dark: bool, enabled: bool) -> Element<'a, Message> {
+    let btn = |icon, label, action| {
+        let el = action_button(dark, icon, label, enabled.then_some(|| {}));
+        el.map(move |()| Message::File(action))
+    };
     row![
-        action_button(dark, Icon::Open, "Open", file.map(|f| move || f(FileAction::Open))),
-        action_button(dark, Icon::Save, "Save", file.map(|f| move || f(FileAction::Save))),
-        action_button(dark, Icon::SaveAs, "Save as", file.map(|f| move || f(FileAction::SaveAs))),
+        btn(Icon::Open, "Open", FileAction::Open),
+        btn(Icon::Save, "Save", FileAction::Save),
+        btn(Icon::SaveAs, "Save as", FileAction::SaveAs),
     ]
     .spacing(sizes::NAV_GAP)
     .into()

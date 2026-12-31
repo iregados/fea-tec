@@ -1,13 +1,10 @@
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
-
-use futures_signals::signal::{Mutable, Signal, SignalExt};
 use iced::{Subscription, Task, window};
 
 use super::window_tasks::NativeWindow;
 pub(crate) use super::window_tasks::WindowAction;
 use super::{subscriptions, window_tasks};
 use crate::core::theme::sizes;
+use crate::models::state::WindowState;
 pub(super) use crate::main_window::domain::PanelEdge;
 use crate::main_window::{
     LayoutStorage,
@@ -15,147 +12,115 @@ use crate::main_window::{
 };
 
 #[derive(Clone)]
-pub(crate) struct ViewModel(Arc<State>);
-
-struct State {
-    storage: LayoutStorage,
-    inner: Mutable<Inner>,
-    dragging: Mutable<Option<PanelEdge>>,
+pub(crate) enum Message {
+    Event(window::Id, window::Event),
+    DragPanel(f32),
+    SetDragging(Option<PanelEdge>),
+    Action(WindowAction),
+    Captured {
+        id: window::Id,
+        bounds: Bounds,
+        closing: bool,
+        maximized: Option<bool>,
+    },
+    Closed,
 }
 
-struct Inner {
+#[derive(Clone)]
+pub(crate) struct ViewModel {
+    storage: LayoutStorage,
     layout: Layout,
     window: NativeWindow,
-}
-
-impl Inner {
-    fn panel_widths(&self) -> (f32, f32) {
-        self.layout.panel_widths(self.window.size().0)
-    }
-}
-
-impl Hash for ViewModel {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
-    }
+    dragging: Option<PanelEdge>,
 }
 
 impl ViewModel {
     pub(crate) fn restore(
         storage: LayoutStorage,
-        notifications: &crate::core::notification::ViewModel,
+        on_notice: impl FnOnce(&str),
     ) -> Self {
         let layout = (storage.load)().unwrap_or_else(|error| {
             if error.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("Could not restore window settings: {error}");
-                notifications.notify(
+                on_notice(
                     "Could not restore window settings. Using the default layout.",
                 );
             }
             Layout::default()
         });
-        Self(Arc::new(State {
+        Self {
             storage,
-            inner: Mutable::new(Inner {
-                layout,
-                window: NativeWindow::new(layout.bounds()),
-            }),
-            dragging: Mutable::new(None),
-        }))
-    }
-
-    pub(super) fn save_layout(&self, layout: Layout) -> std::io::Result<()> {
-        (self.0.storage.save)(layout)
+            layout,
+            window: NativeWindow::new(layout.bounds()),
+            dragging: None,
+        }
     }
 
     pub(crate) fn settings(&self) -> window::Settings {
-        window_tasks::settings(self.0.inner.lock_ref().layout)
+        window_tasks::settings(self.layout)
     }
 
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        let layout = self
-            .0
-            .inner
-            .signal_ref(|inner| {
-                (
-                    inner.layout.tree_open,
-                    inner.panel_widths(),
-                    inner.window.size().1,
+    pub(crate) fn state(&self, modal_open: bool) -> WindowState {
+        self.layout.view_state(self.window.size(), modal_open)
+    }
+
+    pub(crate) fn toggle_tree(&mut self) {
+        self.layout.state.tree_open ^= true;
+    }
+
+    pub(crate) fn subscription(&self, allow_close: bool) -> Subscription<Message> {
+        subscriptions::listen(self.dragging.is_some(), allow_close)
+    }
+
+    pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Event(id, window::Event::CloseRequested) => self.window.close(id),
+            Message::Event(id, event) => {
+                self.window.observe(id, event);
+                self.window.take_capture().unwrap_or_else(Task::none)
+            }
+            Message::DragPanel(x) => {
+                if let Some(edge) = self.dragging {
+                    let window_width = self.window.size().0;
+                    let width = match edge {
+                        PanelEdge::Tree => x - sizes::ACTION_TOOLBAR_WIDTH,
+                        PanelEdge::Properties => window_width - x,
+                    };
+                    self.layout.resize_panel(edge, width, window_width);
+                }
+                Task::none()
+            }
+            Message::SetDragging(edge) => {
+                self.dragging = edge;
+                Task::none()
+            }
+            Message::Action(action) => window_tasks::dispatch(action),
+            Message::Captured {
+                id,
+                bounds,
+                closing,
+                maximized,
+            } => {
+                if let Some(maximized) = maximized {
+                    self.layout.remember_bounds(bounds, maximized);
+                }
+                if !closing {
+                    return Task::none();
+                }
+                let layout = self.layout;
+                let save = self.storage.save;
+                Task::perform(
+                    async move { save(layout) },
+                    |result| {
+                        if let Err(error) = result {
+                            eprintln!("Could not save window settings: {error}");
+                        }
+                        Message::Closed
+                    },
                 )
-            })
-            .dedupe();
-        futures_signals::map_ref! {
-            let _layout = layout,
-            let _dragging = self.0.dragging.signal() => ()
+                .chain(window::close(id))
+            }
+            Message::Closed => Task::none(),
         }
-    }
-
-    pub(crate) fn height(&self) -> f32 {
-        self.0.inner.lock_ref().window.size().1
-    }
-
-    pub(crate) fn tree_open(&self) -> bool {
-        self.0.inner.lock_ref().layout.tree_open
-    }
-
-    pub(super) fn tree_width(&self) -> f32 {
-        self.0.inner.lock_ref().panel_widths().0
-    }
-
-    pub(super) fn properties_width(&self) -> f32 {
-        self.0.inner.lock_ref().panel_widths().1
-    }
-
-    pub(crate) fn toggle_tree(&self) {
-        self.0.inner.lock_mut().layout.tree_open ^= true;
-    }
-
-    pub(super) fn set_dragging(&self, edge: Option<PanelEdge>) {
-        self.0.dragging.set_neq(edge);
-    }
-
-    pub(crate) fn subscription(&self, allow_close: bool) -> Subscription<()> {
-        subscriptions::listen(self, self.0.dragging.get().is_some(), allow_close)
-    }
-
-    pub(super) fn drag_panel(&self, x: f32) {
-        let Some(edge) = self.0.dragging.get() else {
-            return;
-        };
-        let mut inner = self.0.inner.lock_mut();
-        let window_width = inner.window.size().0;
-        let width = match edge {
-            PanelEdge::Tree => x - sizes::ACTION_TOOLBAR_WIDTH,
-            PanelEdge::Properties => window_width - x,
-        };
-        inner.layout.resize_panel(edge, width, window_width);
-    }
-
-    pub(super) fn observe(&self, id: window::Id, event: window::Event) {
-        self.0.inner.lock_mut().window.observe(id, event);
-    }
-
-    pub(crate) fn request(&self, action: WindowAction) {
-        self.0.inner.lock_mut().window.request(action);
-    }
-
-    pub(crate) fn resize(&self, direction: window::Direction) {
-        self.request(WindowAction::Resize(direction));
-    }
-
-    pub(crate) fn task(&self) -> Task<()> {
-        self.0.inner.lock_mut().window.task(self)
-    }
-
-    pub(super) fn close(&self, id: window::Id) -> Task<()> {
-        self.0.inner.lock_mut().window.close(id, self)
-    }
-
-    pub(super) fn capture_layout(&self, bounds: Bounds, maximized: Option<bool>) -> Layout {
-        let mut inner = self.0.inner.lock_mut();
-        if let Some(maximized) = maximized {
-            inner.layout.remember_bounds(bounds, maximized);
-        }
-        inner.layout
     }
 }

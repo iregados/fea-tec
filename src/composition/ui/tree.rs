@@ -1,34 +1,14 @@
 use iced::Element;
 
-use crate::app::App;
+use crate::app::{App, Signal};
 use crate::main_window;
 use crate::features::tree_panel;
-use crate::models::selection::SelectionModel;
+use crate::models::state::{ModelState, WindowState};
 
-pub(super) fn view(app: &App, selection: SelectionModel) -> Element<'_, ()> {
+pub(super) fn view(app: &App, state: ModelState, window: WindowState) -> Element<'_, Signal> {
     main_window::tree_panel(
-        &app.window,
-        tree_panel::view(
-            &app.tree,
-            &app.model.geometry(),
-            &tree_panel::ModelInput {
-                window_height: app.window.height(),
-                selection,
-                restraints: app.restraints.items(),
-                frame_properties: app.frame_properties.items(),
-                shell_properties: app.shell_properties.items(),
-                loads: app.loads.state(),
-                materials: app.materials.items(),
-                frame_sections: app.frame_sections.items(),
-                shell_sections: app.shell_sections.read_only(),
-            },
-            |object| {
-                if app.selection.select_only(object) {
-                    app.properties.selection_changed();
-                    app.transform.selection_changed(true);
-                }
-            },
-            |action| app.open_definition(action),
-        ),
+        window.tree_width,
+        tree_panel::view(&app.tree, &state, window).map(Signal::Tree),
+        Signal::Window,
     )
 }

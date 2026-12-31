@@ -1,16 +1,16 @@
 use iced::widget::{column, overlay::menu, pick_list};
 use iced::{Element, Fill};
 
-use super::{PropertySection, ViewModel};
+use super::{Message, PropertySection, ViewModel};
 use crate::core::components::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
 pub(super) fn view(
     available: Vec<PropertySection>,
     active: PropertySection,
-    model: &ViewModel,
-) -> Element<'_, ()> {
-    let selector = pick_list(available, Some(active), move |section| model.select_section(section))
+    _model: &ViewModel,
+) -> Element<'_, Message> {
+    let selector = pick_list(available, Some(active), Message::SelectSection)
         .width(Fill)
         .padding(sizes::PROPERTY_SELECTOR_PADDING)
         .text_size(typography::SUBTITLE)

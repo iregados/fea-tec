@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 #[derive(Clone)]
-pub(super) struct Output {
+pub(crate) struct Output {
     pub(super) path: PathBuf,
     pub(super) modified: SystemTime,
     pub(super) bytes: u64,

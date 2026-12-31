@@ -8,33 +8,30 @@ use iced::widget::row;
 use iced::{Alignment, Element, Fill};
 
 use super::super::domain::{Dialog, FileAction, Mode, ViewAction};
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::core::components::{panel, tool_divider};
 use crate::core::theme::sizes;
 
-pub(crate) fn view<'a>(
+pub(crate) fn view<'a, M: 'a>(
     dark: bool,
     model: &'a ViewModel,
-    file: Option<impl Fn(FileAction) + Copy + 'a>,
-    history: (Option<impl Fn() + 'a>, Option<impl Fn() + 'a>),
-    analysis: (Element<'a, ()>, Option<(bool, bool)>),
-    on_view: impl Fn(ViewAction) + Copy + 'a,
-    open: impl Fn(Dialog) + Copy + 'a,
-) -> Element<'a, ()> {
-    let (undo, redo) = history;
-    let (locker, post) = analysis;
-
+    file_enabled: bool,
+    (can_undo, can_redo): (bool, bool),
+    (locker, post): (Element<'a, M>, Option<(bool, bool)>),
+    map_msg: impl Fn(Message) -> M + Copy + 'a,
+) -> Element<'a, M> {
+    let divider = || tool_divider(sizes::DIVIDER, sizes::ICON).map(move |()| map_msg(Message::Undo));
     panel(
         row![
-            files::view(dark, file),
-            tool_divider(sizes::DIVIDER, sizes::ICON),
-            history::view(dark, undo, redo),
-            tool_divider(sizes::DIVIDER, sizes::ICON),
-            navigation::view(dark, model, on_view),
-            tool_divider(sizes::DIVIDER, sizes::ICON),
-            model_tools::view(dark, open),
-            tool_divider(sizes::DIVIDER, sizes::ICON),
-            analysis::view(dark, locker, post, open, move || on_view(ViewAction::ClearResults)),
+            files::view(dark, file_enabled).map(map_msg),
+            divider(),
+            history::view(dark, can_undo, can_redo).map(map_msg),
+            divider(),
+            navigation::view(dark, model).map(map_msg),
+            divider(),
+            model_tools::view(dark).map(map_msg),
+            divider(),
+            analysis::view(dark, locker, post, map_msg),
         ]
         .align_y(Alignment::Center)
         .spacing(sizes::HEADER_GAP)

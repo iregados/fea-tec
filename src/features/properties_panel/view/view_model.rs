@@ -3,18 +3,20 @@ mod shell;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use futures_signals::signal::{Mutable, ReadOnlyMutable, Signal};
-
-use super::super::domain::{
-    PropertySection, coordinate_patch, coordinates, parse_frame_load_patch, parse_nodal_load_patch,
-    parse_shell_load_patch,
+use super::super::domain::PropertySection;
+use crate::core::DefinitionAction;
+use crate::models::properties::PropertyPatch;
+use crate::core::domain::form_validate;
+use crate::core::util::input::{
+    parse_finite_array, parse_optional_finite_array, parse_optional_finite_or_zero,
 };
-use crate::models::geometry::{Draft, parse_angle, parse_node_axes_patch};
-use crate::models::load::{CoordSystem, FrameLoadPatch, LoadCase, LoadCaseId, LoadState, NodalLoadPatch, ShellLoadPatch};
-use crate::models::material::MaterialId;
-use crate::models::restraint::Restraint;
-use crate::models::frame_section::FrameSectionId;
-use crate::models::shell_section::{ShellSectionId, ShellSectionLibrary};
+use crate::models::geometry::PendingNode;
+use crate::models::load::{LoadCoordSystem, LoadCase, LoadCaseId};
+use crate::models::utils::EntityStore;
+use crate::models::definitions::material::MaterialId;
+use crate::models::assignments::Restraint;
+use crate::models::definitions::frame_section::FrameSectionId;
+use crate::models::definitions::shell_section::{ShellSectionId, ShellSectionLibrary};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NamedOption<Id> {
@@ -28,38 +30,8 @@ impl<Id> fmt::Display for NamedOption<Id> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RestraintEdit {
-    Set([Option<bool>; 6]),
-    Clear,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum LoadEdit<P> {
-    Set(P),
-    Clear,
-}
-
-#[derive(Default)]
-pub(crate) struct PropertyPatch {
-    pub(crate) position: [Option<f64>; 3],
-    pub(crate) label: Option<String>,
-    pub(crate) restraint: Option<RestraintEdit>,
-    pub(crate) node_axes: [Option<f64>; 3],
-    pub(crate) frame_material: Option<MaterialId>,
-    pub(crate) frame_section: Option<FrameSectionId>,
-    // Outer None preserves each selected shell's value. Some(None) clears it.
-    pub(crate) shell_material: Option<Option<MaterialId>>,
-    pub(crate) shell_section: Option<Option<ShellSectionId>>,
-    pub(crate) shell_angle: Option<f64>,
-    pub(crate) frame_axes: Option<(bool, Option<f64>)>,
-    pub(crate) nodal_loads: Vec<(LoadCaseId, LoadEdit<NodalLoadPatch>)>,
-    pub(crate) frame_loads: Vec<(LoadCaseId, LoadEdit<FrameLoadPatch>)>,
-    pub(crate) shell_loads: Vec<(LoadCaseId, LoadEdit<ShellLoadPatch>)>,
-}
-
 pub(super) struct LoadEdits<const N: usize> {
-    pub(super) coord: Option<CoordSystem>,
+    pub(super) coord: Option<LoadCoordSystem>,
     pub(super) fields: [Option<String>; N],
 }
 
@@ -73,8 +45,8 @@ impl<const N: usize> Default for LoadEdits<N> {
 pub(super) struct Edits {
     pub(super) label: Option<String>,
     pub(super) coordinates: [Option<String>; 3],
-    pub(super) dofs: [Option<bool>; 6],
-    pub(super) nodal: BTreeMap<LoadCaseId, LoadEdits<6>>,
+    pub(super) dofs: Option<[Option<bool>; 6]>,
+    pub(super) node: BTreeMap<LoadCaseId, LoadEdits<6>>,
     pub(super) frame: BTreeMap<LoadCaseId, LoadEdits<3>>,
     pub(super) shell: BTreeMap<LoadCaseId, LoadEdits<3>>,
     pub(super) node_axes: [Option<String>; 3],
@@ -92,8 +64,8 @@ impl Edits {
     pub(super) fn pending(&self) -> bool {
         self.label.is_some()
             || self.coordinates.iter().any(Option::is_some)
-            || self.dofs.iter().any(Option::is_some)
-            || !self.nodal.is_empty()
+            || self.dofs.is_some()
+            || !self.node.is_empty()
             || !self.frame.is_empty()
             || !self.shell.is_empty()
             || self.node_axes.iter().any(Option::is_some)
@@ -108,60 +80,57 @@ impl Edits {
 
     fn patch(
         &self,
-        loads: &LoadState,
+        selection: (usize, usize, usize),
+        loads: &EntityStore<LoadCaseId, LoadCase>,
     ) -> Result<PropertyPatch, String> {
+        let (nodes, frames, shells) = selection;
+        if self.label.is_some() && nodes + frames + shells != 1 {
+            return Err("Select one object to edit its label.".into());
+        }
+        if nodes == 0 && self.coordinates.iter().any(Option::is_some) {
+            return Err("Select a node to edit its position.".into());
+        }
         // Validate every case before the first model write, including inactive sections.
         let case_name = |id: LoadCaseId| {
-            loads.case(id).map_or("Load", |c| c.name.as_str())
+            loads.get(id).map_or("Load", |c| c.name.as_str())
         };
-        let mut nodal_loads = Vec::new();
-        for (&case, edit) in &self.nodal {
-            let patch = parse_nodal_load_patch(edit.coord, &edit.fields)
-                .map_err(|error| format!("Nodal load ({}) — {error}", case_name(case)))?;
-            let action = if patch.values == [Some(0.0); 6] {
-                LoadEdit::Clear
-            } else {
-                LoadEdit::Set(patch)
-            };
-            nodal_loads.push((case, action));
+        let mut node_loads = Vec::new();
+        for (&case, edit) in &self.node {
+            let action = form_validate::node::parse_patch(edit.coord, &edit.fields)
+                .map_err(|error| format!("Node load ({}) — {error}", case_name(case)))?;
+            node_loads.push((case, action));
         }
         let mut frame_loads = Vec::new();
         for (&case, edit) in &self.frame {
-            let patch = parse_frame_load_patch(edit.coord, &edit.fields)
+            let action = form_validate::frame::parse_patch(edit.coord, &edit.fields)
                 .map_err(|error| format!("Frame load ({}) — {error}", case_name(case)))?;
-            let action = if patch.values == [Some(0.0); 3] {
-                LoadEdit::Clear
-            } else {
-                LoadEdit::Set(patch)
-            };
             frame_loads.push((case, action));
         }
         let mut shell_loads = Vec::new();
         for (&case, edit) in &self.shell {
-            let patch = parse_shell_load_patch(edit.coord, &edit.fields)
+            let action = form_validate::shell::parse_patch(edit.coord, &edit.fields)
                 .map_err(|error| format!("Shell load ({}) — {error}", case_name(case)))?;
-            let action = if patch.values == [Some(0.0); 3] {
-                LoadEdit::Clear
-            } else {
-                LoadEdit::Set(patch)
-            };
             shell_loads.push((case, action));
         }
-        let node_axes = parse_node_axes_patch(&self.node_axes)
+        let node_axes = parse_optional_finite_array(&self.node_axes, "Enter finite numeric angles.")
             .map_err(|error| format!("Node axes — {error}"))?;
-        let shell_angle = self.shell_angle.as_deref().map(parse_angle).transpose()
-            .map_err(|error| format!("Shell axes — {error}"))?;
-        let frame_roll = self.frame_roll.as_deref()
-            .map(parse_angle)
-            .transpose()
-            .map_err(|error| format!("Frame axes — {error}"))?;
-        let position = coordinate_patch(&self.coordinates)?;
-        let restraint = if self.dofs == [Some(false); 6] {
-            Some(RestraintEdit::Clear)
-        } else if self.dofs.iter().any(Option::is_some) {
-            Some(RestraintEdit::Set(self.dofs))
-        } else {
-            None
+        let shell_angle = parse_optional_finite_or_zero(
+            self.shell_angle.as_deref(),
+            "Enter finite numeric angles.",
+        )
+        .map_err(|error| format!("Shell axes — {error}"))?;
+        let frame_roll = parse_optional_finite_or_zero(
+            self.frame_roll.as_deref(),
+            "Enter finite numeric angles.",
+        )
+        .map_err(|error| format!("Frame axes — {error}"))?;
+        let position = parse_optional_finite_array(&self.coordinates, "Enter numeric coordinates.")?;
+        let restraint = match self.dofs {
+            None => None,
+            Some([Some(u1), Some(u2), Some(u3), Some(r1), Some(r2), Some(r3)]) => {
+                Some(Restraint { u1, u2, u3, r1, r2, r3 })
+            }
+            Some(_) => return Err("Set each mixed restraint or choose a preset.".into()),
         };
         let frame_axes = (self.frame_invert || frame_roll.is_some())
             .then_some((self.frame_invert, frame_roll));
@@ -177,7 +146,7 @@ impl Edits {
             shell_section: self.shell_section,
             shell_angle,
             frame_axes,
-            nodal_loads,
+            node_loads,
             frame_loads,
             shell_loads,
         })
@@ -192,30 +161,54 @@ pub(super) struct PropertiesDraft {
     pub(super) edits: Edits,
 }
 
+#[derive(Clone)]
+pub(crate) enum Message {
+    SelectSection(PropertySection),
+    SetDefaultFrameMaterial(Option<MaterialId>),
+    SetDefaultFrameSection(Option<FrameSectionId>),
+    SetDefaultShellMaterial(MaterialId),
+    SetDefaultShellSection(Option<ShellSectionId>),
+    EditNodeCoord(usize, String),
+    SubmitNode,
+    OpenDefinition(DefinitionAction),
+    EditLabel(String),
+    EditCoord(usize, String),
+    EditRestraint([Option<bool>; 6]),
+    SetRestraintPreset(Restraint),
+    EditFrameMaterial(MaterialId),
+    EditFrameSection(FrameSectionId),
+    SetLoadCase(LoadCaseId),
+    SetNodeCoord(LoadCaseId, LoadCoordSystem),
+    EditNodeLoad(LoadCaseId, usize, String),
+    SetFrameCoord(LoadCaseId, LoadCoordSystem),
+    EditFrameLoad(LoadCaseId, usize, String),
+    SetShellCoord(LoadCaseId, LoadCoordSystem),
+    EditShellLoad(LoadCaseId, usize, String),
+    EditNodeAngle(usize, String),
+    ResetNodeAxes,
+    SetFrameInvert(bool),
+    EditFrameRoll(String),
+    EditShellAngle(String),
+    ToggleShellGeometry,
+    ToggleShellAssignment,
+    EditShellMaterial(Option<MaterialId>),
+    EditShellSection(Option<ShellSectionId>),
+    SaveProperties,
+}
+
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    active_section: Mutable<PropertySection>,
-    default_frame_material: Mutable<Option<MaterialId>>,
-    default_shell_material: Mutable<Option<MaterialId>>,
-    default_shell_section: Mutable<Option<ShellSectionId>>,
-    default_frame_section: Mutable<Option<FrameSectionId>>,
-    properties: Mutable<PropertiesDraft>,
+    active_section: PropertySection,
+    default_frame_material: Option<MaterialId>,
+    default_shell_material: Option<MaterialId>,
+    default_shell_section: Option<ShellSectionId>,
+    default_frame_section: Option<FrameSectionId>,
+    properties: PropertiesDraft,
 }
 
 impl ViewModel {
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        futures_signals::map_ref! {
-            let _properties = self.properties.signal_ref(|_| ()),
-            let _active_section = self.active_section.signal(),
-            let _default_mat = self.default_frame_material.signal_ref(|_| ()),
-            let _shell_mat = self.default_shell_material.signal(),
-            let _shell_section = self.default_shell_section.signal(),
-            let _default_sec = self.default_frame_section.signal_ref(|_| ()) => ()
-        }
-    }
-
     pub(super) fn active_section(&self, available: &[PropertySection]) -> PropertySection {
-        let current = self.active_section.get();
+        let current = self.active_section;
         if available.contains(&current) {
             current
         } else {
@@ -223,214 +216,237 @@ impl ViewModel {
         }
     }
 
-    pub(super) fn select_section(&self, section: PropertySection) {
-        self.active_section.set_neq(section);
+    pub(super) fn select_section(&mut self, section: PropertySection) {
+        self.active_section = section;
     }
 
-    pub(super) fn set_default_shell_section(&self, id: Option<ShellSectionId>) {
-        self.default_shell_section.set_neq(id);
+    pub(super) fn set_default_shell_section(&mut self, id: Option<ShellSectionId>) {
+        self.default_shell_section = id;
     }
 
-    pub(crate) fn retain_shell_sections(&self, sections: &ShellSectionLibrary) {
-        if self.default_shell_section.get().is_some_and(|id| !sections.iter().any(|s| s.id == id)) {
-            self.default_shell_section.set_neq(None);
+    pub(crate) fn retain_shell_sections(&mut self, sections: &ShellSectionLibrary) {
+        if self.default_shell_section.is_some_and(|id| !sections.contains(id)) {
+            self.default_shell_section = None;
         }
-        let mut draft = self.properties.lock_mut();
-        if let Some(Some(id)) = draft.edits.shell_section
-            && !sections.iter().any(|s| s.id == id)
+        if let Some(Some(id)) = self.properties.edits.shell_section
+            && !sections.contains(id)
         {
-            draft.edits.shell_section = None;
-            draft.edits.error = None;
+            self.properties.edits.shell_section = None;
+            self.properties.edits.error = None;
         }
     }
 
-    pub(super) fn set_default_shell_material(&self, id: MaterialId) {
-        self.default_shell_material.set_neq(Some(id));
+    pub(super) fn set_default_shell_material(&mut self, id: MaterialId) {
+        self.default_shell_material = Some(id);
     }
 
     pub(crate) fn shell_defaults(&self) -> (Option<MaterialId>, Option<ShellSectionId>) {
-        (self.default_shell_material.get(), self.default_shell_section.get())
+        (self.default_shell_material, self.default_shell_section)
     }
 
     pub(crate) fn frame_defaults(&self) -> (Option<MaterialId>, Option<FrameSectionId>) {
-        (self.default_frame_material.get(), self.default_frame_section.get())
+        (self.default_frame_material, self.default_frame_section)
     }
 
-    pub(super) fn set_default_frame_material(&self, id: Option<MaterialId>) {
-        self.default_frame_material.set_neq(id);
+    pub(super) fn set_default_frame_material(&mut self, id: Option<MaterialId>) {
+        self.default_frame_material = id;
     }
 
-    pub(super) fn set_default_frame_section(&self, id: Option<FrameSectionId>) {
-        self.default_frame_section.set_neq(id);
+    pub(super) fn set_default_frame_section(&mut self, id: Option<FrameSectionId>) {
+        self.default_frame_section = id;
     }
 
-    pub(super) fn submit(
+    pub(crate) fn submit(
         &self,
-        draft: &ReadOnlyMutable<Draft>,
-        add: impl Fn(Result<[f64; 3], &'static str>),
+        node: &PendingNode,
+        add: impl FnOnce(Result<[f64; 3], &'static str>),
     ) {
-        let point = coordinates(&draft.lock_ref().fields);
+        let point = parse_finite_array(&node.fields, "Enter numeric coordinates.");
         add(point);
     }
 
-    pub(super) fn properties_draft(&self) -> impl std::ops::Deref<Target = PropertiesDraft> + '_ {
-        self.properties.lock_ref()
+    pub(super) fn properties_draft(&self) -> &PropertiesDraft {
+        &self.properties
     }
 
-    pub(crate) fn selection_changed(&self) {
-        self.properties.lock_mut().edits = Edits::default();
+    pub(crate) fn selection_changed(&mut self) {
+        self.properties.edits = Edits::default();
     }
 
-    pub(crate) fn reset_for_model(&self) {
-        self.active_section.set_neq(PropertySection::default());
-        self.default_frame_material.set_neq(None);
-        self.default_shell_material.set_neq(None);
-        self.default_shell_section.set_neq(None);
-        self.default_frame_section.set_neq(None);
-        *self.properties.lock_mut() = PropertiesDraft::default();
+    pub(crate) fn reset_for_model(&mut self) {
+        self.active_section = PropertySection::default();
+        self.default_frame_material = None;
+        self.default_shell_material = None;
+        self.default_shell_section = None;
+        self.default_frame_section = None;
+        self.properties = PropertiesDraft::default();
     }
 
-    pub(crate) fn retain_load_cases(&self, ids: &[LoadCaseId]) {
-        let mut draft = self.properties.lock_mut();
-        if let Some(id) = draft.load_case && !ids.contains(&id) {
-            draft.load_case = None;
+    pub(crate) fn retain_load_cases(&mut self, ids: &[LoadCaseId]) {
+        if let Some(id) = self.properties.load_case && !ids.contains(&id) {
+            self.properties.load_case = None;
         }
-        draft.edits.nodal.retain(|id, _| ids.contains(id));
-        draft.edits.frame.retain(|id, _| ids.contains(id));
-        draft.edits.shell.retain(|id, _| ids.contains(id));
-        draft.edits.error = None;
+        self.properties.edits.node.retain(|id, _| ids.contains(id));
+        self.properties.edits.frame.retain(|id, _| ids.contains(id));
+        self.properties.edits.shell.retain(|id, _| ids.contains(id));
+        self.properties.edits.error = None;
     }
 
-    pub(crate) fn retain_materials(&self, ids: &[MaterialId]) {
-        if self.default_shell_material.get().is_some_and(|id| !ids.contains(&id)) {
-            self.default_shell_material.set_neq(None);
+    pub(crate) fn retain_materials(&mut self, ids: &[MaterialId]) {
+        if self.default_shell_material.is_some_and(|id| !ids.contains(&id)) {
+            self.default_shell_material = None;
         }
-        let mut default_mat = self.default_frame_material.lock_mut();
-        if let Some(id) = *default_mat && !ids.contains(&id) {
-            *default_mat = None;
+        if let Some(id) = self.default_frame_material && !ids.contains(&id) {
+            self.default_frame_material = None;
         }
-        let mut draft = self.properties.lock_mut();
-        if let Some(id) = draft.edits.frame_material && !ids.contains(&id) {
-            draft.edits.frame_material = None;
+        if let Some(id) = self.properties.edits.frame_material && !ids.contains(&id) {
+            self.properties.edits.frame_material = None;
         }
-        if let Some(Some(id)) = draft.edits.shell_material && !ids.contains(&id) {
-            draft.edits.shell_material = None;
-            draft.edits.error = None;
+        if let Some(Some(id)) = self.properties.edits.shell_material && !ids.contains(&id) {
+            self.properties.edits.shell_material = None;
+            self.properties.edits.error = None;
         }
     }
 
-    pub(crate) fn retain_frame_sections(&self, ids: &[FrameSectionId]) {
-        let mut default_sec = self.default_frame_section.lock_mut();
-        if let Some(id) = *default_sec && !ids.contains(&id) {
-            *default_sec = None;
+    pub(crate) fn retain_frame_sections(&mut self, ids: &[FrameSectionId]) {
+        if let Some(id) = self.default_frame_section && !ids.contains(&id) {
+            self.default_frame_section = None;
         }
-        let mut draft = self.properties.lock_mut();
-        if let Some(id) = draft.edits.frame_section && !ids.contains(&id) {
-            draft.edits.frame_section = None;
+        if let Some(id) = self.properties.edits.frame_section && !ids.contains(&id) {
+            self.properties.edits.frame_section = None;
         }
     }
 
-    pub(super) fn save(
-        &self,
-        loads: &LoadState,
-        on_property: &impl Fn(PropertyPatch) -> Result<(), &'static str>,
+    pub(crate) fn save(
+        &mut self,
+        selection: (usize, usize, usize),
+        loads: &EntityStore<LoadCaseId, LoadCase>,
+        on_property: impl FnOnce(PropertyPatch) -> Result<(), &'static str>,
     ) {
-        let patch = self.properties.lock_ref().edits.patch(loads);
+        let patch = self.properties.edits.patch(selection, loads);
         let result = patch.and_then(|patch| on_property(patch).map_err(String::from));
-        let mut draft = self.properties.lock_mut();
         match result {
-            Ok(()) => draft.edits = Edits::default(),
-            Err(error) => draft.edits.error = Some(error),
+            Ok(()) => self.properties.edits = Edits::default(),
+            Err(error) => self.properties.edits.error = Some(error),
         }
     }
 
-    pub(super) fn edit_label(&self, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.label = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_label(&mut self, value: String) {
+        self.properties.edits.label = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn edit_coordinate(&self, axis: usize, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.coordinates[axis] = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_coordinate(&mut self, axis: usize, value: String) {
+        self.properties.edits.coordinates[axis] = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn toggle_restraint_dof(&self, index: usize, checked: bool) {
-        self.properties.lock_mut().edits.dofs[index] = Some(checked);
+    pub(super) fn edit_restraint(&mut self, dofs: [Option<bool>; 6]) {
+        self.properties.edits.dofs = Some(dofs);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn set_restraint_preset(&self, restraint: Restraint) {
-        self.properties.lock_mut().edits.dofs = std::array::from_fn(|i| Some(restraint.get(i)));
+    pub(super) fn set_restraint_preset(&mut self, restraint: Restraint) {
+        self.edit_restraint(std::array::from_fn(|i| Some(restraint.get(i))));
     }
 
-    pub(super) fn edit_frame_material(&self, id: MaterialId) {
-        self.properties.lock_mut().edits.frame_material = Some(id);
+    pub(super) fn edit_frame_material(&mut self, id: MaterialId) {
+        self.properties.edits.frame_material = Some(id);
     }
 
-    pub(super) fn edit_frame_section(&self, id: FrameSectionId) {
-        self.properties.lock_mut().edits.frame_section = Some(id);
+    pub(super) fn edit_frame_section(&mut self, id: FrameSectionId) {
+        self.properties.edits.frame_section = Some(id);
     }
 
-    pub(crate) fn active_case<'a>(&self, loads: &'a LoadState) -> &'a LoadCase {
-        self.properties.lock_ref().load_case
-            .and_then(|id| loads.case(id))
-            .unwrap_or(&loads.cases[0]) // DEAD is always present.
+    pub(crate) fn active_case<'a>(&self, loads: &'a EntityStore<LoadCaseId, LoadCase>) -> &'a LoadCase {
+        self.properties.load_case
+            .and_then(|id| loads.get(id))
+            .unwrap_or_else(|| loads.values().next().expect("DEAD load case is always present"))
     }
 
-    pub(super) fn set_load_case(&self, id: LoadCaseId) {
-        self.properties.lock_mut().load_case = Some(id);
+    pub(super) fn set_load_case(&mut self, id: LoadCaseId) {
+        self.properties.load_case = Some(id);
     }
 
-    pub(super) fn set_nodal_coord(&self, case: LoadCaseId, coord: CoordSystem) {
-        self.properties.lock_mut().edits.nodal.entry(case).or_default().coord = Some(coord);
+    pub(super) fn set_node_coord(&mut self, case: LoadCaseId, coord: LoadCoordSystem) {
+        self.properties.edits.node.entry(case).or_default().coord = Some(coord);
     }
 
-    pub(super) fn edit_nodal_load(&self, case: LoadCaseId, index: usize, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.nodal.entry(case).or_default().fields[index] = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_node_load(&mut self, case: LoadCaseId, index: usize, value: String) {
+        self.properties.edits.node.entry(case).or_default().fields[index] = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn set_frame_coord(&self, case: LoadCaseId, coord: CoordSystem) {
-        self.properties.lock_mut().edits.frame.entry(case).or_default().coord = Some(coord);
+    pub(super) fn set_frame_coord(&mut self, case: LoadCaseId, coord: LoadCoordSystem) {
+        self.properties.edits.frame.entry(case).or_default().coord = Some(coord);
     }
 
-    pub(super) fn edit_frame_load(&self, case: LoadCaseId, index: usize, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.frame.entry(case).or_default().fields[index] = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_frame_load(&mut self, case: LoadCaseId, index: usize, value: String) {
+        self.properties.edits.frame.entry(case).or_default().fields[index] = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn set_shell_coord(&self, case: LoadCaseId, coord: CoordSystem) {
-        self.properties.lock_mut().edits.shell.entry(case).or_default().coord = Some(coord);
+    pub(super) fn set_shell_coord(&mut self, case: LoadCaseId, coord: LoadCoordSystem) {
+        self.properties.edits.shell.entry(case).or_default().coord = Some(coord);
     }
 
-    pub(super) fn edit_shell_load(&self, case: LoadCaseId, index: usize, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.shell.entry(case).or_default().fields[index] = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_shell_load(&mut self, case: LoadCaseId, index: usize, value: String) {
+        self.properties.edits.shell.entry(case).or_default().fields[index] = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn edit_node_angle(&self, axis: usize, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.node_axes[axis] = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_node_angle(&mut self, axis: usize, value: String) {
+        self.properties.edits.node_axes[axis] = Some(value);
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn reset_node_axes(&self) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.node_axes = std::array::from_fn(|_| Some(String::new()));
-        draft.edits.error = None;
+    pub(super) fn reset_node_axes(&mut self) {
+        self.properties.edits.node_axes = std::array::from_fn(|_| Some(String::new()));
+        self.properties.edits.error = None;
     }
 
-    pub(super) fn set_frame_invert(&self, invert: bool) {
-        self.properties.lock_mut().edits.frame_invert = invert;
+    pub(super) fn set_frame_invert(&mut self, invert: bool) {
+        self.properties.edits.frame_invert = invert;
     }
 
-    pub(super) fn edit_frame_roll(&self, value: String) {
-        let mut draft = self.properties.lock_mut();
-        draft.edits.frame_roll = Some(value);
-        draft.edits.error = None;
+    pub(super) fn edit_frame_roll(&mut self, value: String) {
+        self.properties.edits.frame_roll = Some(value);
+        self.properties.edits.error = None;
+    }
+
+    pub(crate) fn update(&mut self, message: Message) {
+        match message {
+            Message::SelectSection(s) => self.select_section(s),
+            Message::SetDefaultFrameMaterial(id) => self.set_default_frame_material(id),
+            Message::SetDefaultFrameSection(id) => self.set_default_frame_section(id),
+            Message::SetDefaultShellMaterial(id) => self.set_default_shell_material(id),
+            Message::SetDefaultShellSection(id) => self.set_default_shell_section(id),
+            Message::EditLabel(v) => self.edit_label(v),
+            Message::EditCoord(axis, v) => self.edit_coordinate(axis, v),
+            Message::EditRestraint(dofs) => self.edit_restraint(dofs),
+            Message::SetRestraintPreset(r) => self.set_restraint_preset(r),
+            Message::EditFrameMaterial(id) => self.edit_frame_material(id),
+            Message::EditFrameSection(id) => self.edit_frame_section(id),
+            Message::SetLoadCase(id) => self.set_load_case(id),
+            Message::SetNodeCoord(c, sys) => self.set_node_coord(c, sys),
+            Message::EditNodeLoad(c, i, v) => self.edit_node_load(c, i, v),
+            Message::SetFrameCoord(c, sys) => self.set_frame_coord(c, sys),
+            Message::EditFrameLoad(c, i, v) => self.edit_frame_load(c, i, v),
+            Message::SetShellCoord(c, sys) => self.set_shell_coord(c, sys),
+            Message::EditShellLoad(c, i, v) => self.edit_shell_load(c, i, v),
+            Message::EditNodeAngle(axis, v) => self.edit_node_angle(axis, v),
+            Message::ResetNodeAxes => self.reset_node_axes(),
+            Message::SetFrameInvert(inv) => self.set_frame_invert(inv),
+            Message::EditFrameRoll(v) => self.edit_frame_roll(v),
+            Message::EditShellAngle(v) => self.edit_shell_angle(v),
+            Message::ToggleShellGeometry => self.toggle_shell_geometry(),
+            Message::ToggleShellAssignment => self.toggle_shell_assignment(),
+            Message::EditShellMaterial(id) => self.edit_shell_material(id),
+            Message::EditShellSection(id) => self.edit_shell_section(id),
+            Message::EditNodeCoord(_, _)
+            | Message::SubmitNode
+            | Message::OpenDefinition(_)
+            | Message::SaveProperties => {}
+        }
     }
 }

@@ -1,15 +1,16 @@
 use iced::{Element, widget::text};
 
+use crate::core::domain::selection::is_crossing;
 use crate::core::theme::{colors, typography};
-use crate::models::selection::SelectionModel;
+use crate::models::state::{SelectionBox, SelectionState};
 
-pub(crate) fn status(model: &SelectionModel) -> Element<'static, ()> {
-    let label = match model.area() {
-        Some(area) if area.end[0] < area.start[0] => "Crossing · Click opposite corner · Esc to cancel".into(),
+pub(crate) fn status(model: &SelectionState, area: Option<SelectionBox>) -> Element<'static, ()> {
+    let label = match area {
+        Some(area) if is_crossing(area) => "Crossing · Click opposite corner · Esc to cancel".into(),
         Some(_) => "Window · Click opposite corner · Esc to cancel".into(),
         None => {
-            let nodes = model.nodes.lock_ref().len();
-            let frames = model.frames.lock_ref().len();
+            let nodes = model.nodes.len();
+            let frames = model.frames.len();
             match (nodes, frames) {
                 (0, 0) => return iced::widget::Space::new().into(),
                 (_, 0) => format!("Selected nodes: {nodes}"),

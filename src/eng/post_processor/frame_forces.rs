@@ -1,4 +1,4 @@
-use crate::models::frame_force::{
+use crate::models::output::forces::frame_force::{
     FrameDiagram, FrameForceComponent, FrameForceExtremum, FrameForceSample, INTERVALS,
 };
 use crate::eng::{fem_solver::api::Error, frame::{dot, frames, frame_line_load, shear_parameter}};
@@ -15,18 +15,20 @@ pub(crate) fn frame_diagrams(
         return Err(Error::InvalidLoadCase(case.id));
     }
     let mut diagrams = Vec::with_capacity(model.frames.len());
-    for (index, element) in frames(model).enumerate() {
+    for (frame_id, element) in frames(model) {
         let element = element?;
         let frame = element.frame;
         let [a, b] = frame.nodes;
         let (start, end) = (element.start.position, element.end.position);
         let length = element.length;
         let r = element.rigidity;
-        let q_global = frame_line_load(case, index, frame.local_axes, r.weight_kn_m);
+        let q_global = frame_line_load(case, frame_id, frame.local_axes, r.weight_kn_m);
 
         let [axis1, axis2, axis3] = frame.local_axes;
-        let u = displacements[a];
-        let v = displacements[b];
+        let a_idx = model.nodes.dense_index(a).ok_or(Error::InvalidNode(a))?;
+        let b_idx = model.nodes.dense_index(b).ok_or(Error::InvalidNode(b))?;
+        let u = displacements[a_idx];
+        let v = displacements[b_idx];
         let u_minus_v = std::array::from_fn(|i| u[i] - v[i]);
         let u_rot = [u[3], u[4], u[5]];
         let v_rot = [v[3], v[4], v[5]];

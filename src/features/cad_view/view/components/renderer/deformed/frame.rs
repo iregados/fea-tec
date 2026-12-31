@@ -1,8 +1,9 @@
+use crate::core::domain::output::deformed::frame_deformed::display_controls;
 use iced::wgpu;
 
 use super::super::{STRIDE, instance_buffer};
 use super::{CURVE_STRIDE, DRAW_INTERVALS};
-use crate::models::deformed::DeformedFrame;
+use crate::models::output::deformed::DeformedFrame;
 
 pub(super) struct FrameBatch {
     pipeline: wgpu::RenderPipeline,
@@ -50,7 +51,7 @@ impl FrameBatch {
         let Some(mut bytes) = queue.write_buffer_with(&self.buffer, 0, size) else {
             return;
         };
-        let points = frames.iter().flat_map(|f| f.display_controls(scale));
+        let points = frames.iter().flat_map(|f| display_controls(f, scale));
         let (controls, _) = bytes.as_chunks_mut::<{ STRIDE as usize }>();
         for (dst, point) in controls.iter_mut().zip(points) {
             dst.copy_from_slice(point.map(|v| (v as f32).to_ne_bytes()).as_flattened());

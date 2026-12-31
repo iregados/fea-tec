@@ -1,5 +1,3 @@
-use futures_signals::signal::{Mutable, ReadOnlyMutable};
-
 use super::super::domain::Tool;
 
 impl Tool {
@@ -17,23 +15,23 @@ impl Tool {
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    selected: Mutable<Option<Tool>>,
+    selected: Option<Tool>,
 }
 
 impl ViewModel {
-    pub(crate) fn cancel(&self) {
-        self.selected.set_neq(None);
+    pub(crate) fn cancel(&mut self) {
+        self.selected = None;
     }
 
-    pub(crate) fn selection(&self) -> ReadOnlyMutable<Option<Tool>> {
-        self.selected.read_only()
+    pub(crate) fn selection(&self) -> Option<Tool> {
+        self.selected
     }
 
     pub(crate) fn active_label(&self) -> Option<&'static str> {
-        self.selected.get().map(Tool::label)
+        self.selected.map(Tool::label)
     }
 
-    pub(crate) fn toggle(&self, tool: Tool) {
-        self.selected.replace_with(|current| (*current != Some(tool)).then_some(tool));
+    pub(crate) fn toggle(&mut self, tool: Tool) {
+        self.selected = (self.selected != Some(tool)).then_some(tool);
     }
 }

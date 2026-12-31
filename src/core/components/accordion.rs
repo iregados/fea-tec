@@ -4,12 +4,12 @@ use iced::{Alignment, Element, Fill, border};
 use super::panel::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn accordion<'a>(
+pub(crate) fn accordion<'a, M: Clone + 'a>(
     title: impl iced::widget::text::IntoFragment<'a>,
     expanded: bool,
-    on_toggle: impl Fn() + 'a,
-    body: impl Into<Element<'a, ()>>,
-) -> Element<'a, ()> {
+    on_toggle: impl Fn() -> M + 'a,
+    body: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
     let indicator = if expanded { "−" } else { "+" };
     let header = button(
         row![

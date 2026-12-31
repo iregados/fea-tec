@@ -1,58 +1,80 @@
-use super::App;
+use iced::Task;
+
+use super::{App, Signal};
 use crate::features::app_bar;
 use crate::models::ProjectSnapshot;
 
 impl App {
     pub(crate) fn snapshot_project(&self) -> ProjectSnapshot {
-        let geometry = self.model.geometry();
         ProjectSnapshot {
-            nodes: geometry.nodes.get_cloned(),
-            frames: geometry.frames.get_cloned(),
-            shells: geometry.shells.get_cloned(),
-            materials: self.materials.items().get_cloned(),
-            frame_sections: self.frame_sections.items().get_cloned(),
-            shell_sections: self.shell_sections.get_cloned(),
-            restraints: (*self.restraints.items().get_cloned()).clone(),
-            frame_properties: self.frame_properties.items().get_cloned(),
-            shell_properties: self.shell_properties.items().get_cloned(),
-            loads: self.loads.state().get_cloned(),
+            nodes: (*self.geometry.nodes).clone(),
+            frames: (*self.geometry.frames).clone(),
+            shells: (*self.geometry.shells).clone(),
+            materials: (*self.definitions.materials).clone(),
+            frame_sections: (*self.definitions.frame_sections).clone(),
+            shell_sections: (*self.definitions.shell_sections).clone(),
+            restraints: (*self.assignments.restraints).clone(),
+            frame_properties: (*self.assignments.frame_assignments).clone(),
+            shell_properties: (*self.assignments.shell_assignments).clone(),
+            loads: (*self.assignments.loads).clone(),
         }
     }
 
-    pub(crate) fn handle_file_action(&self, action: app_bar::FileAction) {
+    pub(crate) fn allow_edit(&mut self) -> bool {
+        if let Err(err) = self.locker.allow_edit() {
+            self.notifications.error(err);
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn handle_file_action(&mut self, action: app_bar::FileAction) -> Task<Signal> {
         if self.locker.busy() || self.project_file.is_busy() {
-            return;
+            return Task::none();
         }
         if !matches!(action, app_bar::FileAction::Open) {
-            if !self.locker.allow_edit() {
-                return;
+            if !self.allow_edit() {
+                return Task::none();
             }
             self.clear_results();
         }
         match action {
-            app_bar::FileAction::Open => self.project_file.open(),
-            app_bar::FileAction::Save => self.project_file.save(self.snapshot_project()),
-            app_bar::FileAction::SaveAs => self.project_file.save_as(self.snapshot_project()),
+            app_bar::FileAction::Open => self.project_file.open().map(Signal::ProjectFile),
+            app_bar::FileAction::Save => self
+                .project_file
+                .save(self.snapshot_project())
+                .map(Signal::ProjectFile),
+            app_bar::FileAction::SaveAs => self
+                .project_file
+                .save_as(self.snapshot_project())
+                .map(Signal::ProjectFile),
         }
     }
 
-    pub(super) fn apply_loaded_project(&self) {
-        let Some((path, snapshot, fingerprint)) = self.project_file.take_loaded() else {
-            return;
-        };
+    pub(super) fn apply_loaded_project(
+        &mut self,
+        path: std::path::PathBuf,
+        snapshot: ProjectSnapshot,
+        fingerprint: u64,
+    ) -> Task<Signal> {
         self.close_modals();
         self.selection.clear();
         self.clear_results();
 
-        self.locker.restore(path.clone(), fingerprint, &snapshot);
-        self.model.replace(snapshot.nodes, snapshot.frames, snapshot.shells);
-        self.materials.replace(snapshot.materials);
-        self.frame_sections.replace(snapshot.frame_sections);
-        self.shell_sections.set(snapshot.shell_sections);
-        self.restraints.replace(snapshot.restraints);
-        self.frame_properties.replace(snapshot.frame_properties);
-        self.shell_properties.replace(snapshot.shell_properties);
-        self.loads.replace(snapshot.loads);
+        let restore = self.locker.restore(path.clone(), fingerprint, &snapshot);
+        self.geometry.nodes = std::sync::Arc::new(snapshot.nodes);
+        self.geometry.frames = std::sync::Arc::new(snapshot.frames);
+        self.geometry.shells = std::sync::Arc::new(snapshot.shells);
+        self.cancel_creation();
+        self.track(None);
+        self.creation.node.error = None;
+        self.definitions.materials = std::sync::Arc::new(snapshot.materials);
+        self.definitions.frame_sections = std::sync::Arc::new(snapshot.frame_sections);
+        self.definitions.shell_sections = std::sync::Arc::new(snapshot.shell_sections);
+        self.assignments.restraints = std::sync::Arc::new(snapshot.restraints);
+        self.assignments.frame_assignments = std::sync::Arc::new(snapshot.frame_properties);
+        self.assignments.shell_assignments = std::sync::Arc::new(snapshot.shell_properties);
+        self.assignments.loads = std::sync::Arc::new(snapshot.loads);
         self.history.clear();
         self.tree.reset_for_model();
         self.properties.reset_for_model();
@@ -63,5 +85,6 @@ impl App {
             .and_then(|n| n.to_str())
             .unwrap_or("model.json");
         self.notifications.notify(format!("Opened {name}"));
+        restore.map(Signal::Locker)
     }
 }

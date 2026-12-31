@@ -1,39 +1,21 @@
+use crate::core::domain::output::deformed::frame_deformed::magnitudes;
 use iced::widget::{Column, column, container, row, text};
 use iced::{Element, Fill, Length, Length::FillPortion, alignment::Horizontal, border};
 
-use super::ViewOptions;
 use crate::core::components::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::deformed::INTERVALS as DEFORMED_INTERVALS;
-use crate::models::frame_force::INTERVALS as FORCE_INTERVALS;
-use crate::models::viewport_info::{FrameReadout, ViewportCaption};
+use crate::models::output::deformed::INTERVALS as DEFORMED_INTERVALS;
+use crate::models::output::forces::frame_force::INTERVALS as FORCE_INTERVALS;
+use crate::models::state::ViewportState;
+use crate::models::viewport::ElementReadout;
 
-pub(super) fn view<'a>(options: &ViewOptions) -> Option<Element<'a, ()>> {
-    if !options.visible.loads
-        && options.deformed.is_none()
-        && options.frame_force.is_none()
-        && options.shell_force.is_none()
-    {
-        return None;
-    }
-    let hovered = options.selection.draft.lock_ref().cursor
-        .filter(|_| !options.node_hover_only)
-        .and_then(|pick| pick.frame);
-    let caption = ViewportCaption::derive(
-        options.visible,
-        options.displayed_case.get(),
-        &options.loads.lock_ref(),
-        options.deformed.as_deref(),
-        options.frame_force.as_deref(),
-        options.shell_force.as_deref(),
-        hovered,
-        &options.geometry.frames.lock_ref(),
-    )?;
-    let mut content = column![text(caption.header).size(typography::SMALL)];
+pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
+    let caption = viewport.caption.as_ref()?;
+    let mut content = column![text(caption.header.clone()).size(typography::SMALL)];
     let mut width = Length::Shrink;
     match caption.readout {
-        Some(FrameReadout::Diagram(id)) => {
-            if let Some(frame) = options.frame_force.as_ref().and_then(|view| view.frames.get(id)) {
+        Some(ElementReadout::Diagram(id)) => {
+            if let Some(frame) = viewport.frame_force.as_ref().and_then(|view| view.frames.get(id)) {
                 width = Length::Fixed(sizes::RESULT_READOUT_WIDTH);
                 let stations = frame.samples.iter().enumerate().map(|(k, sample)| {
                     (k as f64 / FORCE_INTERVALS as f64, format!("{:.3}", sample.value))
@@ -47,10 +29,10 @@ pub(super) fn view<'a>(options: &ViewOptions) -> Option<Element<'a, ()>> {
                 );
             }
         }
-        Some(FrameReadout::Deformed(id)) => {
-            if let Some(frame) = options.deformed.as_ref().and_then(|view| view.shape.frames.get(id)) {
+        Some(ElementReadout::Deformed(id)) => {
+            if let Some(frame) = viewport.deformed.as_ref().and_then(|view| view.shape.frames.get(id)) {
                 width = Length::Fixed(sizes::RESULT_READOUT_WIDTH);
-                let stations = frame.magnitudes().enumerate().map(|(k, value)| {
+                let stations = magnitudes(frame).enumerate().map(|(k, value)| {
                     (k as f64 / DEFORMED_INTERVALS as f64, format!("{value:.5e}"))
                 });
                 content = push_readout(

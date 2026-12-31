@@ -1,14 +1,24 @@
 use std::path::PathBuf;
 
-use futures_signals::signal::Signal;
+use iced::Task;
 
-use super::super::domain::build_view;
-use crate::core::result_session::{Output, ReadCase, ResultSession, State};
+use crate::core::domain::output::forces::frame_force::build_view;
+use crate::features::output::result_session::{Output, ReadCase, ResultSession, State};
 use crate::models::{
     ProjectSnapshot,
-    frame_force::{FrameForceComponent, FrameForceView},
+    output::forces::frame_force::{FrameForceComponent, FrameForceView},
     load::{LoadCase, LoadCaseId},
+    utils::EntityStore,
 };
+
+#[derive(Clone, Copy)]
+pub(crate) enum Message {
+    SelectCase(LoadCaseId),
+    SelectComponent(FrameForceComponent),
+    Show,
+    Close,
+    SwitchToShell,
+}
 
 pub(crate) struct ViewModel(ResultSession<FrameForceComponent>);
 
@@ -17,17 +27,13 @@ impl ViewModel {
         Self(ResultSession::new(read_case))
     }
 
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.0.changes()
-    }
-
     pub(crate) fn is_open(&self) -> bool {
         self.0.is_open()
     }
 
     pub(crate) fn open(
-        &self,
-        cases: &[LoadCase],
+        &mut self,
+        cases: &EntityStore<LoadCaseId, LoadCase>,
         active: Option<&Output<FrameForceView>>,
         preferred_case: Option<LoadCaseId>,
     ) {
@@ -35,11 +41,11 @@ impl ViewModel {
         self.0.open(cases, preferred_case.or_else(|| active.map(|o| o.case)), component);
     }
 
-    pub(crate) fn close(&self) {
+    pub(crate) fn close(&mut self) {
         self.0.close();
     }
 
-    pub(crate) fn clear(&self) {
+    pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
 
@@ -47,29 +53,35 @@ impl ViewModel {
         self.0.state().session.as_ref().and_then(|s| s.selected)
     }
 
-    pub(super) fn state(&self) -> impl std::ops::Deref<Target = State<FrameForceComponent>> + '_ {
+    pub(super) fn state(&self) -> &State<FrameForceComponent> {
         self.0.state()
     }
 
-    pub(super) fn select_case(&self, id: LoadCaseId) {
+    pub(crate) fn select_case(&mut self, id: LoadCaseId) {
         self.0.select_case(id);
     }
 
-    pub(super) fn select_component(&self, component: FrameForceComponent) {
+    pub(crate) fn select_component(&mut self, component: FrameForceComponent) {
         self.0.set_option(component);
     }
 
-    pub(super) fn show(
-        &self,
+    pub(crate) fn show(
+        &mut self,
         snapshot: impl FnOnce() -> Option<(PathBuf, ProjectSnapshot)>,
-        on_show: impl FnOnce(Output<FrameForceView>) + Send + 'static,
-    ) {
+    ) -> Task<(u64, Result<Output<FrameForceView>, String>)> {
         self.0.show(
             snapshot,
             |result, component| {
                 build_view(result, component, crate::core::theme::sizes::DIAGRAM_RATIO)
             },
-            on_show,
-        );
+        )
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        request_id: u64,
+        result: Result<Output<FrameForceView>, String>,
+    ) -> Option<Output<FrameForceView>> {
+        self.0.finish(request_id, result)
     }
 }

@@ -1,13 +1,24 @@
-use futures_signals::signal::{Mutable, ReadOnlyMutable};
-
 use crate::features::transform::divide;
-use crate::features::transform::domain::{self, Operation, Translation, TranslationMethod};
+use crate::core::domain::form_validate::transform::displacement;
+use crate::core::domain::transform::{self, Translation};
+use crate::features::transform::domain::{Operation, TranslationMethod};
 
-pub(in crate::features::transform) struct Form {
+#[derive(Clone)]
+pub(crate) enum Message {
+    ChooseTranslationMethod(TranslationMethod),
+    EditField(usize, String),
+    EditCount(String),
+    SubmitFields(Operation),
+    ChooseDivideMethod(divide::Method),
+    EditDivision(String),
+    SubmitDivide,
+}
+
+pub(crate) struct Form {
     pub(in crate::features::transform) translation_method: TranslationMethod,
     pub(in crate::features::transform) base: Option<[f64; 3]>,
-    pub(in crate::features::transform) fields: [String; 3],
-    pub(in crate::features::transform) count: String,
+    pub(crate) fields: [String; 3],
+    pub(crate) count: String,
     pub(in crate::features::transform) error: Option<&'static str>,
 }
 
@@ -25,122 +36,126 @@ impl Default for Form {
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    translation: Mutable<Form>,
+    translation: Form,
     pub(in crate::features::transform) division: divide::ViewModel,
 }
 
 impl ViewModel {
-    pub(crate) fn changes(&self) -> impl futures_signals::signal::Signal<Item = ()> + use<> {
-        futures_signals::map_ref! {
-            let _translation = self.translation.signal_ref(|_| ()),
-            let _division = self.division.changes() => ()
-        }
+    pub(crate) fn form(&self) -> &Form {
+        &self.translation
     }
 
-    pub(in crate::features::transform) fn form(&self) -> ReadOnlyMutable<Form> {
-        self.translation.read_only()
-    }
-
-    pub(in crate::features::transform) fn choose_translation_method(&self, method: TranslationMethod, has_selection: bool) {
-        let mut form = self.translation.lock_mut();
+    pub(crate) fn choose_translation_method(
+        &mut self,
+        method: TranslationMethod,
+        has_selection: bool,
+    ) {
         if method == TranslationMethod::Points && !has_selection {
-            form.error = Some("Select nodes, frames, or shells first.");
+            self.translation.error = Some("Select nodes, frames, or shells first.");
             return;
         }
-        if form.translation_method != method {
-            form.translation_method = method;
-            form.base = None;
+        if self.translation.translation_method != method {
+            self.translation.translation_method = method;
+            self.translation.base = None;
         }
-        form.error = None;
+        self.translation.error = None;
     }
 
     pub(crate) fn is_picking(&self, has_selection: bool) -> bool {
-        has_selection && self.translation.lock_ref().translation_method == TranslationMethod::Points
+        has_selection && self.translation.translation_method == TranslationMethod::Points
     }
 
-    pub(crate) fn clear_base(&self) {
-        let mut form = self.translation.lock_mut();
-        form.base = None;
-        form.error = None;
+    pub(crate) fn clear_base(&mut self) {
+        self.translation.base = None;
+        self.translation.error = None;
     }
 
-    pub(crate) fn selection_changed(&self, has_selection: bool) {
+    pub(crate) fn selection_changed(&mut self, has_selection: bool) {
         self.division.clear_error();
-        let mut form = self.translation.lock_mut();
-        if !has_selection && form.translation_method == TranslationMethod::Points {
-            form.translation_method = TranslationMethod::Delta;
-            form.base = None;
+        if !has_selection && self.translation.translation_method == TranslationMethod::Points {
+            self.translation.translation_method = TranslationMethod::Delta;
+            self.translation.base = None;
         }
-        form.error = None;
+        self.translation.error = None;
     }
 
-    pub(crate) fn reset(&self) {
-        self.translation.set(Form::default());
+    pub(crate) fn reset(&mut self) {
+        self.translation = Form::default();
         self.division.reset();
     }
 
-    pub(in crate::features::transform) fn edit(&self, axis: usize, value: String) {
-        let mut form = self.translation.lock_mut();
-        form.base = None;
-        form.fields[axis] = value;
-        form.error = None;
+    pub(crate) fn edit(&mut self, axis: usize, value: String) {
+        self.translation.base = None;
+        self.translation.fields[axis] = value;
+        self.translation.error = None;
     }
 
-    pub(in crate::features::transform) fn count(&self, value: String) {
-        let mut form = self.translation.lock_mut();
-        form.count = value;
-        form.error = None;
+    pub(crate) fn count(&mut self, value: String) {
+        self.translation.count = value;
+        self.translation.error = None;
     }
 
     pub(crate) fn preview(&self, point: Option<[f64; 3]>, has_selection: bool) -> Option<[f64; 3]> {
         if !has_selection {
             return None;
         }
-        let form = self.translation.lock_ref();
-        let delta = match form.translation_method {
-            TranslationMethod::Delta => domain::displacement(&form.fields).ok()?,
-            TranslationMethod::Points => domain::between(form.base?, point?),
+        let delta = match self.translation.translation_method {
+            TranslationMethod::Delta => displacement(&self.translation.fields).ok()?,
+            TranslationMethod::Points => transform::between(self.translation.base?, point?),
         };
         (delta != [0.0; 3] && delta.iter().all(|&v| (v as f32).is_finite())).then_some(delta)
     }
 
     pub(crate) fn pick(
-        &self,
+        &mut self,
         op: Operation,
         point: Option<[f64; 3]>,
         apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
     ) {
         let Some(point) = point else {
-            self.translation.lock_mut().error = Some("Snap to a node, orbit the view or enter a displacement.");
+            self.translation.error = Some("Snap to a node, orbit the view or enter a displacement.");
             return;
         };
-        let base = self.translation.lock_ref().base;
-        if let Some(base) = base {
-            self.submit(op, Ok(domain::between(base, point)), apply);
+        if let Some(base) = self.translation.base {
+            self.submit(op, Ok(transform::between(base, point)), apply);
         } else {
-            let mut form = self.translation.lock_mut();
-            form.base = Some(point);
-            form.error = None;
+            self.translation.base = Some(point);
+            self.translation.error = None;
         }
     }
 
-    pub(in crate::features::transform) fn submit_fields(
-        &self,
+    pub(crate) fn submit_fields(
+        &mut self,
         op: Operation,
         apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
     ) {
-        let delta = domain::displacement(&self.translation.lock_ref().fields);
+        let delta = displacement(&self.translation.fields);
         self.submit(op, delta, apply);
     }
 
+    pub(crate) fn choose_divide_method(&mut self, method: divide::Method) {
+        self.division.choose_method(method);
+    }
+
+    pub(crate) fn edit_division(&mut self, value: String) {
+        self.division.edit_division(value);
+    }
+
+    pub(crate) fn submit_divide(
+        &mut self,
+        apply: impl FnOnce(divide::Division) -> Result<(), &'static str>,
+    ) {
+        self.division.divide(apply);
+    }
+
     fn submit(
-        &self,
+        &mut self,
         op: Operation,
         delta: Result<[f64; 3], &'static str>,
         apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
     ) {
-        let action = op.action(&self.translation.lock_ref().count);
+        let action = op.action(&self.translation.count);
         let result = action.and_then(|action| apply(action, delta?));
-        self.translation.lock_mut().error = result.err();
+        self.translation.error = result.err();
     }
 }

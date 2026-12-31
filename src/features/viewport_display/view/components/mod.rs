@@ -6,43 +6,34 @@ use iced::widget::{Space, column, container, mouse_area, row, stack};
 use iced::{Alignment, Element, Fill};
 
 use super::super::domain::{NamedOption, Popover};
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::core::theme::sizes;
-use crate::models::load::{LoadCaseId, LoadState};
+use crate::models::load::{LoadCase, LoadCaseId};
+use crate::models::state::ViewportState;
+use crate::models::utils::EntityStore;
 
 pub(crate) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    loads: &LoadState,
-    show_loads: bool,
-    set_loads: impl Fn(bool) + Copy + 'a,
+    loads: &EntityStore<LoadCaseId, LoadCase>,
+    viewport: &ViewportState,
     tree_open: bool,
-    toggle_tree: impl Fn() + 'a,
-) -> Element<'a, ()> {
-    let v = model.visibility(show_loads);
+) -> Element<'a, Message> {
+    let v = viewport.visibility;
     let popover = model.popover();
 
-    let first_case_id = loads.cases.first().map(|case| case.id);
-    let set_loads = move |show| {
-        if show && model.displayed_case().get().is_none() && let Some(id) = first_case_id {
-            model.display_case(id);
-        }
-        set_loads(show);
-    };
+    let first_case_id = loads.iter_sorted().into_iter().next().map(|(id, _)| id);
     let loads_pill = loads::pill(
         dark,
-        model,
         v,
-        set_loads,
+        first_case_id,
         popover == Some(Popover::Loads),
     );
     let display_pill = display::pill(
         dark,
-        model,
         v,
         popover == Some(Popover::Display),
         tree_open,
-        toggle_tree,
     );
 
     let pills = row![loads_pill, display_pill]
@@ -61,18 +52,16 @@ pub(crate) fn view<'a>(
         Popover::Display => display::popover(model, v),
         Popover::Loads => {
             let choices: Vec<NamedOption<LoadCaseId>> = loads
-                .cases
-                .iter()
-                .map(|case| NamedOption {
-                    id: case.id,
+                .iter_sorted()
+                .into_iter()
+                .map(|(id, case)| NamedOption {
+                    id,
                     name: case.name.clone(),
                 })
                 .collect();
-            let selected = model
-                .displayed_case()
-                .get()
+            let selected = viewport.displayed_case
                 .and_then(|id| choices.iter().find(|opt| opt.id == id).cloned());
-            loads::popover(model, v, choices, selected, set_loads)
+            loads::popover(v, choices, selected)
         }
     };
 
@@ -89,5 +78,5 @@ pub(crate) fn view<'a>(
         .on_press(true)
         .into();
 
-    stack![backdrop.map(|_| model.close()), foreground].into()
+    stack![backdrop.map(|_| Message::Close), foreground].into()
 }

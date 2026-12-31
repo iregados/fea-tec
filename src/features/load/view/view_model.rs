@@ -1,89 +1,111 @@
-use futures_signals::signal::{Mutable, Signal};
+use crate::core::domain::load::case::protected;
 
 use super::super::domain::Session;
-use crate::models::load::{LoadCaseId, LoadName};
+use crate::models::load::{LoadCase, LoadCaseId, LoadName};
+use crate::models::utils::EntityStore;
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Add,
+    Select(usize),
+    Edit(String),
+    Delete(usize),
+    Save,
+    Cancel,
+}
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    session: Mutable<Option<Session>>,
+    session: Option<Session>,
 }
 
 impl ViewModel {
     pub(crate) fn is_open(&self) -> bool {
-        self.session.lock_ref().is_some()
-    }
-
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.session.signal_ref(|_| ())
+        self.session.is_some()
     }
 
     pub(crate) fn focus_target(&self) -> Option<&'static str> {
-        self.session.lock_ref().is_some().then_some(super::NAME_FIELD)
+        self.session.is_some().then_some(super::NAME_FIELD)
     }
 
-    pub(crate) fn open(&self, items: Vec<LoadName>) {
-        self.session.set(Some(Session::new(items)));
+    pub(crate) fn open(&mut self, items: &EntityStore<LoadCaseId, LoadCase>) {
+        let sorted = items
+            .iter_sorted()
+            .into_iter()
+            .map(|(id, c)| LoadName { id, name: c.name.clone() })
+            .collect();
+        self.session = Some(Session::new(sorted));
     }
 
-    pub(crate) fn open_id(&self, items: Vec<LoadName>, id: LoadCaseId) {
-        let mut session = Session::new(items);
+    pub(crate) fn open_id(&mut self, items: &EntityStore<LoadCaseId, LoadCase>, id: LoadCaseId) {
+        let sorted = items
+            .iter_sorted()
+            .into_iter()
+            .map(|(cid, c)| LoadName { id: cid, name: c.name.clone() })
+            .collect();
+        let mut session = Session::new(sorted);
         if let Some(index) = session.items.iter().position(|item| item.id == id) {
             session.select(index);
         }
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn open_new(&self, items: Vec<LoadName>) {
-        let mut session = Session::new(items);
+    pub(crate) fn open_new(&mut self, items: &EntityStore<LoadCaseId, LoadCase>) {
+        let sorted = items
+            .iter_sorted()
+            .into_iter()
+            .map(|(id, c)| LoadName { id, name: c.name.clone() })
+            .collect();
+        let mut session = Session::new(sorted);
         session.add();
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn cancel(&self) {
-        self.session.set(None);
+    pub(crate) fn cancel(&mut self) {
+        self.session = None;
     }
 
-    pub(super) fn session(&self) -> impl std::ops::Deref<Target = Option<Session>> + '_ {
-        self.session.lock_ref()
+    pub(super) fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
-    pub(super) fn add(&self) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn add(&mut self) {
+        if let Some(session) = self.session.as_mut() {
             session.add();
         }
     }
 
-    pub(super) fn select(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn select(&mut self, index: usize) {
+        if let Some(session) = self.session.as_mut() {
             session.select(index);
         }
     }
 
-    pub(super) fn edit(&self, value: String) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn edit(&mut self, value: String) {
+        let Some(session) = self.session.as_mut() else { return };
         let Some(index) = session.selected else { return };
-        if !session.items[index].protected() {
+        if !protected(&session.items[index]) {
             session.items[index].name = value;
             session.error = None;
         }
     }
 
-    pub(super) fn delete(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn delete(&mut self, index: usize) {
+        if let Some(session) = self.session.as_mut() {
             session.delete(index);
         }
     }
 
-    pub(super) fn save(&self, commit: impl FnOnce(&[LoadName])) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
-        if let Err((index, error)) = session.validate() {
+    pub(crate) fn save(&mut self, commit: impl FnOnce(&[LoadName])) {
+        let Some(session) = self.session.as_mut() else { return };
+        if let Err((index, error)) =
+            crate::core::domain::form_validate::load_case::validate_names(&mut session.items)
+        {
             session.select(index);
             session.error = Some(error);
             return;
         }
         commit(&session.items);
-        *state = None;
+        self.session = None;
     }
 }

@@ -5,7 +5,7 @@ use iced::wgpu;
 use super::super::STRIDE;
 use super::frame::FrameBatch;
 use super::shell::ShellBatch;
-use crate::models::deformed::DeformedView;
+use crate::models::output::deformed::DeformedView;
 
 pub(in super::super) const DRAW_INTERVALS: u32 = 20;
 pub(in super::super) const SHELL_PATCH_DIVS: u32 = 10;

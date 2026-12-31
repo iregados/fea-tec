@@ -1,6 +1,7 @@
 mod app;
 mod composition;
 mod core;
+mod edit;
 mod eng;
 mod features;
 mod main_window;

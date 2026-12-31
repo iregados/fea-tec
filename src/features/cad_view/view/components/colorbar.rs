@@ -1,11 +1,13 @@
+use crate::core::domain::output::forces::shell_force;
+use crate::core::domain::output::forces::shell_force::scale_range;
 use iced::widget::{Space, column, container, row, space, text};
 use iced::{Element, Fill, Length::FillPortion, border};
 
-use super::ViewOptions;
 use crate::core::theme::{colors, sizes, typography};
+use crate::models::state::ViewportState;
 
-pub(super) fn view<'a>(options: &ViewOptions) -> Option<Element<'a, ()>> {
-    let view = options
+pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
+    let view = viewport
         .shell_force
         .as_deref()
         .filter(|v| !v.shells.is_empty())?;
@@ -30,10 +32,10 @@ pub(super) fn view<'a>(options: &ViewOptions) -> Option<Element<'a, ()>> {
         )
     });
 
-    let header = text(format!("{} ({})", view.component, view.component.unit()))
+    let header = text(format!("{} ({})", view.component, shell_force::unit(view.component)))
         .size(typography::CAPTION);
 
-    let (min, max) = view.scale_range();
+    let (min, max) = scale_range(view);
     let span = max - min;
     let ticks = [0.0, 0.25, 0.5, 0.75, 1.0];
     let mut scale_row = row![];

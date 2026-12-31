@@ -3,45 +3,45 @@ use crate::core::DefinitionAction;
 use crate::features::app_bar;
 
 impl App {
-    pub(crate) fn open_dialog(&self, dialog: app_bar::Dialog) {
+    pub(crate) fn open_dialog(&mut self, dialog: app_bar::Dialog) {
         if self.locker.busy()
             || (matches!(dialog, app_bar::Dialog::Deformed | app_bar::Dialog::Diagram)
                 && !self.locker.locked())
             || (!matches!(dialog, app_bar::Dialog::Run | app_bar::Dialog::Deformed | app_bar::Dialog::Diagram)
-                && !self.locker.allow_edit())
+                && !self.allow_edit())
         {
             return;
         }
         self.close_modals();
         match dialog {
-            app_bar::Dialog::Material => self.material_form.open(self.materials.items().get_cloned()),
-            app_bar::Dialog::FrameSection => self.frame_section_form.open(self.frame_sections.items().get_cloned()),
+            app_bar::Dialog::Material => self.material_form.open(&self.definitions.materials),
+            app_bar::Dialog::FrameSection => self.frame_section_form.open(&self.definitions.frame_sections),
             app_bar::Dialog::ShellSection => {
-                let sections = self.shell_sections.lock_ref();
-                self.shell_section_form.open(&sections, sections.last().map(|s| s.id));
+                let last_id = self.definitions.shell_sections.iter_sorted().last().map(|(id, _)| *id);
+                self.shell_section_form.open(&self.definitions.shell_sections, last_id);
             }
-            app_bar::Dialog::Load => self.load_form.open(self.loads.names()),
-            app_bar::Dialog::Run => self.run_form.open(&self.loads.state().lock_ref().cases),
+            app_bar::Dialog::Load => self.load_form.open(&self.assignments.loads),
+            app_bar::Dialog::Run => self.run_form.open(&self.assignments.loads),
             app_bar::Dialog::Deformed => self.deformed_shape.open(
-                &self.loads.state().lock_ref().cases,
+                &self.assignments.loads,
                 self.overlays.current().deformed(),
             ),
             app_bar::Dialog::Diagram => {
                 let overlay = self.overlays.current();
                 let open_shell = overlay.shell_diagram().is_some()
                     || (overlay.frame_diagram().is_none()
-                        && self.model.geometry().frames.lock_ref().is_empty()
-                        && !self.model.geometry().shells.lock_ref().is_empty());
+                        && self.geometry.frames.is_empty()
+                        && !self.geometry.shells.is_empty());
                 if open_shell {
                     self.shell_diagram.open(
-                        &self.loads.state().lock_ref().cases,
+                        &self.assignments.loads,
                         overlay.shell_diagram(),
                         None,
                     );
                 } else {
                     self.frame_diagram.open(
-                        &self.loads.state().lock_ref().cases,
-                        overlay.frame_diagram(),
+                        &self.assignments.loads,
+                        self.overlays.current().frame_diagram(),
                         None,
                     );
                 }
@@ -49,29 +49,29 @@ impl App {
         }
     }
 
-    pub(crate) fn open_definition(&self, action: DefinitionAction) {
-        if !self.locker.allow_edit() {
+    pub(crate) fn open_definition(&mut self, action: DefinitionAction) {
+        if !self.allow_edit() {
             return;
         }
         self.close_modals();
         match action {
-            DefinitionAction::AddMaterial => self.material_form.open_new(self.materials.items().get_cloned()),
+            DefinitionAction::AddMaterial => self.material_form.open_new(&self.definitions.materials),
             DefinitionAction::EditMaterial(id) => {
-                self.material_form.open_id(self.materials.items().get_cloned(), id);
+                self.material_form.open_id(&self.definitions.materials, id);
             }
-            DefinitionAction::AddFrameSection => self.frame_section_form.open_new(self.frame_sections.items().get_cloned()),
+            DefinitionAction::AddFrameSection => self.frame_section_form.open_new(&self.definitions.frame_sections),
             DefinitionAction::EditFrameSection(id) => {
-                self.frame_section_form.open_id(self.frame_sections.items().get_cloned(), id);
+                self.frame_section_form.open_id(&self.definitions.frame_sections, id);
             }
             DefinitionAction::AddShellSection => {
-                self.shell_section_form.open(&self.shell_sections.lock_ref(), None);
+                self.shell_section_form.open(&self.definitions.shell_sections, None);
             }
             DefinitionAction::EditShellSection(id) => {
-                self.shell_section_form.open(&self.shell_sections.lock_ref(), Some(id));
+                self.shell_section_form.open(&self.definitions.shell_sections, Some(id));
             }
-            DefinitionAction::AddLoad => self.load_form.open_new(self.loads.names()),
+            DefinitionAction::AddLoad => self.load_form.open_new(&self.assignments.loads),
             DefinitionAction::EditLoad(id) => {
-                self.load_form.open_id(self.loads.names(), id);
+                self.load_form.open_id(&self.assignments.loads, id);
             }
         }
     }

@@ -3,23 +3,33 @@ use iced::widget::{Space, column, container, mouse_area, row, space, stack, text
 use iced::{Alignment, Element, Fill, border, mouse::Interaction, window::Direction};
 
 use crate::core::theme::{colors, sizes, typography};
-use super::view_model::{PanelEdge, ViewModel};
+use super::view_model::{Message, PanelEdge, WindowAction};
 
-pub(crate) fn tree_panel<'a>(model: &'a ViewModel, content: Element<'a, ()>) -> Element<'a, ()> {
+pub(crate) fn tree_panel<'a, M: 'a>(
+    width: f32,
+    content: Element<'a, M>,
+    on_message: impl Fn(Message) -> M + Copy + 'a,
+) -> Element<'a, M> {
     let handle: Element<'_, bool> = mouse_area(Space::new().width(sizes::SIDEBAR_HANDLE).height(Fill))
         .interaction(Interaction::ResizingHorizontally)
         .on_press(true)
         .on_release(false)
         .into();
-    let edge = container(handle.map(|pressed| model.set_dragging(pressed.then_some(PanelEdge::Tree))))
-        .align_right(Fill);
+    let edge = container(
+        handle.map(move |pressed| on_message(Message::SetDragging(pressed.then_some(PanelEdge::Tree)))),
+    )
+    .align_right(Fill);
     stack![content, edge]
-        .width(model.tree_width())
+        .width(width)
         .height(Fill)
         .into()
 }
 
-pub(crate) fn properties_panel<'a>(model: &'a ViewModel, content: Element<'a, ()>) -> Element<'a, ()> {
+pub(crate) fn properties_panel<'a, M: 'a>(
+    width: f32,
+    content: Element<'a, M>,
+    on_message: impl Fn(Message) -> M + Copy + 'a,
+) -> Element<'a, M> {
     let handle: Element<'_, bool> = mouse_area(Space::new().width(sizes::SIDEBAR_HANDLE).height(Fill))
         .interaction(Interaction::ResizingHorizontally)
         .on_press(true)
@@ -27,38 +37,42 @@ pub(crate) fn properties_panel<'a>(model: &'a ViewModel, content: Element<'a, ()
         .into();
     stack![
         content,
-        handle.map(|pressed| model.set_dragging(pressed.then_some(PanelEdge::Properties)))
+        handle.map(move |pressed| {
+            on_message(Message::SetDragging(pressed.then_some(PanelEdge::Properties)))
+        })
     ]
-    .width(model.properties_width())
+    .width(width)
     .height(Fill)
     .into()
 }
 
-pub(crate) fn header<'a>(system: Element<'a, ()>, bar: Element<'a, ()>) -> Element<'a, ()> {
+pub(crate) fn header<'a, M: 'a>(system: Element<'a, M>, bar: Element<'a, M>) -> Element<'a, M> {
     column![system, bar].spacing(sizes::DIVIDER).into()
 }
 
-pub(crate) fn viewport<'a>(cad: Element<'a, ()>, display: Element<'a, ()>) -> Element<'a, ()> {
+pub(crate) fn viewport<'a, M: 'a>(cad: Element<'a, M>, display: Element<'a, M>) -> Element<'a, M> {
     stack![cad, display].into()
 }
 
-pub(crate) fn with_overlays<'a>(
-    model: &'a ViewModel,
-    content: Element<'a, ()>,
-    dialog: Option<Element<'a, ()>>,
-    notifications: Option<Element<'a, ()>>,
-) -> Element<'a, ()> {
+pub(crate) fn with_overlays<'a, M: 'a>(
+    content: Element<'a, M>,
+    dialog: Option<Element<'a, M>>,
+    notifications: Option<Element<'a, M>>,
+    on_message: impl Fn(Message) -> M + Copy + 'a,
+) -> Element<'a, M> {
     let mut layers = stack![content];
     for overlay in dialog.into_iter().chain(notifications) {
         layers = layers.push(overlay);
     }
-    resizable(layers.into(), |direction| model.resize(direction))
+    resizable(layers.into(), move |direction| {
+        on_message(Message::Action(WindowAction::Resize(direction)))
+    })
 }
 
-fn resizable<'a>(
-    content: Element<'a, ()>,
-    resize: impl Fn(Direction) + 'a,
-) -> Element<'a, ()> {
+fn resizable<'a, M: 'a>(
+    content: Element<'a, M>,
+    resize: impl Fn(Direction) -> M + 'a,
+) -> Element<'a, M> {
     use Direction::{East, North, NorthEast, NorthWest, South, SouthEast, SouthWest, West};
     use Interaction::{
         ResizingDiagonallyDown, ResizingDiagonallyUp, ResizingHorizontally, ResizingVertically,
@@ -101,16 +115,16 @@ fn resizable<'a>(
     clippy::too_many_arguments,
     reason = "The shell supplies independent layout slots and status indicators"
 )]
-pub(crate) fn view<'a>(
-    header: Element<'a, ()>,
-    action_toolbar: Element<'a, ()>,
-    tree: Option<Element<'a, ()>>,
-    viewport: Element<'a, ()>,
-    properties: Element<'a, ()>,
+pub(crate) fn view<'a, M: 'a>(
+    header: Element<'a, M>,
+    action_toolbar: Element<'a, M>,
+    tree: Option<Element<'a, M>>,
+    viewport: Element<'a, M>,
+    properties: Element<'a, M>,
     active_tool: Option<&'static str>,
-    cursor: Option<crate::models::geometry::Pick>,
-    selection: Element<'a, ()>,
-) -> Element<'a, ()> {
+    cursor: Option<crate::models::viewport::ViewportCursor>,
+    selection: Element<'a, M>,
+) -> Element<'a, M> {
     let mut workspace = row![action_toolbar].spacing(sizes::DIVIDER).height(Fill);
     if let Some(tree) = tree {
         workspace = workspace.push(tree);

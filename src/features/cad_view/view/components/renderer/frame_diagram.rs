@@ -3,7 +3,7 @@ use std::sync::{Arc, Weak};
 use iced::wgpu;
 
 use super::{STRIDE, instance_buffer};
-use crate::models::frame_force::FrameForceView;
+use crate::models::output::forces::frame_force::FrameForceView;
 
 const SEGMENT_STRIDE: u64 = 2 * STRIDE;
 

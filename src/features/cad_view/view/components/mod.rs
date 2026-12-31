@@ -8,97 +8,64 @@ use std::sync::Arc;
 use iced::widget::{container, shader};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, window};
 
-use super::{Drag, ViewModel};
-use crate::models::visibility::Visibility;
-use crate::models::frame_property::FrameProperty;
-use futures_signals::signal::ReadOnlyMutable;
-use std::collections::BTreeMap;
+use super::{Drag, Message, ViewModel};
 use crate::core::theme::colors;
-use crate::models::geometry::{Geometry, Pick};
-use crate::models::load::{LoadCase, LoadCaseId, LoadState};
-use crate::models::material::Material;
-use crate::models::restraint::RestraintMap;
-use crate::models::frame_section::FrameSection;
-use crate::models::shell_property::ShellProperty;
-use crate::models::shell_section::ShellSectionLibrary;
-use crate::models::selection::{Intent, SelectionModel};
+use crate::models::load::{LoadCase, LoadCaseId};
+use crate::models::utils::EntityStore;
+use crate::models::selection::Intent;
+use crate::models::state::{ModelState, SettingsState, WindowState};
 use renderer::Viewport;
 
-fn visible_case(loads: &LoadState, selected: Option<LoadCaseId>) -> Option<&LoadCase> {
-    loads.case(selected?)
-}
-
-pub(crate) struct ViewOptions {
-    pub modal_open: bool,
-    pub node_hover_only: bool,
-    pub model_revision: u64,
-    pub deformed: Option<Arc<crate::models::deformed::DeformedView>>,
-    pub frame_force: Option<Arc<crate::models::frame_force::FrameForceView>>,
-    pub shell_force: Option<Arc<crate::models::shell_force::ShellForceView>>,
-    pub preview: Option<[f64; 3]>,
-    pub visible: Visibility,
-    pub frame_properties: ReadOnlyMutable<BTreeMap<usize, FrameProperty>>,
-    pub shell_properties: ReadOnlyMutable<BTreeMap<usize, ShellProperty>>,
-    pub shell_sections: ReadOnlyMutable<ShellSectionLibrary>,
-    pub materials: ReadOnlyMutable<Vec<Material>>,
-    pub frame_sections: ReadOnlyMutable<Vec<FrameSection>>,
-    pub loads: ReadOnlyMutable<LoadState>,
-    pub displayed_case: ReadOnlyMutable<Option<LoadCaseId>>,
-    pub dark: bool,
-    pub left_drag: Option<Drag>,
-    pub geometry: Geometry,
-    pub restraints: Arc<RestraintMap>,
-    pub selection: SelectionModel,
+fn visible_case(loads: &EntityStore<LoadCaseId, LoadCase>, selected: Option<LoadCaseId>) -> Option<&LoadCase> {
+    loads.get(selected?)
 }
 
 pub(crate) fn view<'a>(
     model: &'a ViewModel,
-    options: ViewOptions,
-    select: impl Fn(Intent) + 'a,
-    track: impl Fn(Option<Pick>) + 'a,
-    place: Option<impl Fn() + 'a>,
-    cancel_place: Option<impl Fn() + 'a>,
-) -> Element<'a, ()> {
-    let info = info::view(&options);
-    let colorbar = colorbar::view(&options);
-    let tooltip = node_tooltip::NodeTooltip::from_hover(&options);
+    mut state: ModelState,
+    settings: SettingsState,
+    window: WindowState,
+    left_drag: Option<Drag>,
+    place_enabled: bool,
+    cancel_enabled: bool,
+) -> Element<'a, Message> {
+    state.viewport.caption = super::caption(&state).map(Arc::new);
+    let info = info::view(&state.viewport);
+    let colorbar = colorbar::view(&state.viewport);
+    let tooltip = node_tooltip::NodeTooltip::from_hover(&state);
     let navigation = Navigation {
-        geometry: options.geometry.clone(),
-        restraints: options.restraints.clone(),
-        selection: options.selection.clone(),
-        options,
+        state,
+        settings,
+        window,
         model,
-        select,
-        track,
-        place,
-        cancel_place,
+        left_drag,
+        place_enabled,
+        cancel_enabled,
     };
     let viewport = shader(navigation).width(Fill).height(Fill);
     let mut content = iced::widget::stack![viewport];
     if let Some(info) = info {
-        content = content.push(info);
+        content = content.push(info.map(|()| Message::CloseModals));
     }
     if let Some(colorbar) = colorbar {
-        content = content.push(colorbar);
+        content = content.push(colorbar.map(|()| Message::CloseModals));
     }
     if let Some(tooltip) = tooltip {
-        content = content.push(Element::new(tooltip));
+        content = content.push(Element::new(tooltip).map(|()| Message::CloseModals));
     }
     container(content)
         .style(|theme| container::Style::default().background(colors::get(theme).viewport))
         .into()
 }
 
-struct Navigation<'a, F, C, S, T> {
-    options: ViewOptions,
+struct Navigation<'a> {
+    state: ModelState,
+    settings: SettingsState,
+    window: WindowState,
+    left_drag: Option<Drag>,
     model: &'a ViewModel,
-    geometry: Geometry,
-    restraints: Arc<RestraintMap>,
-    selection: SelectionModel,
-    select: S,
-    track: T,
-    place: Option<F>,
-    cancel_place: Option<C>,
+    place_enabled: bool,
+    cancel_enabled: bool,
 }
 
 #[derive(Default)]
@@ -108,9 +75,7 @@ struct Input {
     shift: bool,
 }
 
-impl<F: Fn(), C: Fn(), S: Fn(Intent), T: Fn(Option<Pick>)> shader::Program<()>
-    for Navigation<'_, F, C, S, T>
-{
+impl shader::Program<Message> for Navigation<'_> {
     type State = Input;
     type Primitive = Viewport;
 
@@ -120,10 +85,10 @@ impl<F: Fn(), C: Fn(), S: Fn(Intent), T: Fn(Option<Pick>)> shader::Program<()>
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
-    ) -> Option<shader::Action<()>> {
+    ) -> Option<shader::Action<Message>> {
         use mouse::{Button, Event as Mouse};
 
-        if self.options.modal_open && matches!(event, Event::Mouse(_)) {
+        if self.window.modal_open && matches!(event, Event::Mouse(_)) {
             input.drag = None;
             return None;
         }
@@ -132,20 +97,19 @@ impl<F: Fn(), C: Fn(), S: Fn(Intent), T: Fn(Option<Pick>)> shader::Program<()>
             let offset = point - bounds.center();
             [offset.x, offset.y]
         };
-        let mut track = |position: Point| {
-            let pick = bounds.contains(position).then(|| {
-                self.model.camera().get().pick(
+        let track = |position: Point, projected: &mut _| {
+            bounds.contains(position).then(|| {
+                self.model.camera().pick(
                     local(position),
-                    &self.geometry.nodes.lock_ref(),
-                    &self.geometry.frames.lock_ref(),
-                    &mut input.projected,
-                    self.options.visible,
-                    &self.geometry.shells.lock_ref(),
+                    &self.state.geometry.nodes,
+                    &self.state.geometry.frames,
+                    projected,
+                    self.state.viewport.visibility,
+                    &self.state.geometry.shells,
                 )
-            });
-            (self.track)(pick);
+            })
         };
-        let selecting = self.selection.start.get().is_some();
+        let selecting = self.state.viewport.selection_start.is_some();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 input.shift = modifiers.shift();
@@ -154,80 +118,77 @@ impl<F: Fn(), C: Fn(), S: Fn(Intent), T: Fn(Option<Pick>)> shader::Program<()>
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape), ..
             }) => {
-                let dragging = input.drag.take().is_some();
-                (self.select)(Intent::Escape);
-                if dragging && let Some(position) = cursor.position_over(bounds) {
-                    track(position);
-                }
+                let _dragging = input.drag.take().is_some();
+                return Some(shader::Action::publish(Message::Select(Intent::Escape)));
             }
             Event::Mouse(Mouse::ButtonPressed(Button::Left))
-                if self.options.left_drag.is_none() && input.drag.is_none() =>
+                if self.left_drag.is_none() && input.drag.is_none() =>
             {
                 let position = cursor.position_over(bounds)?;
-                track(position);
-                if let Some(place) = &self.place {
-                    if selecting {
-                        (self.select)(Intent::Cancel);
-                    }
-                    place();
-                    track(position);
+                let _ = track(position, &mut input.projected);
+                if self.place_enabled {
+                    let _ = selecting;
+                    return Some(shader::Action::publish(Message::Place));
                 } else {
-                    (self.select)(Intent::Click);
+                    return Some(shader::Action::publish(Message::Select(Intent::Click)));
                 }
             }
             Event::Mouse(Mouse::ButtonPressed(Button::Right)) if input.drag.is_none() => {
-                let cancel = self.cancel_place.as_ref()?;
+                if selecting {
+                    cursor.position_over(bounds)?;
+                    return Some(shader::Action::publish(Message::Select(Intent::Cancel)));
+                }
+                if !self.cancel_enabled {
+                    return None;
+                }
                 cursor.position_over(bounds)?;
-                cancel();
+                return Some(shader::Action::publish(Message::CancelPlace));
             }
             Event::Mouse(Mouse::ButtonPressed(button)) if input.drag.is_none() => {
                 let mode = match button {
-                    Button::Left => self.options.left_drag?,
+                    Button::Left => self.left_drag?,
                     Button::Middle if input.shift => Drag::Orbit,
                     Button::Middle => Drag::Pan,
                     _ => return None,
                 };
                 input.drag = Some((*button, mode, cursor.position_over(bounds)?));
-                (self.track)(None);
-                if selecting {
-                    (self.select)(Intent::Cancel);
-                }
+                return Some(shader::Action::publish(Message::Cursor(None)));
             }
             Event::Mouse(Mouse::CursorMoved { position }) => {
                 if let Some((_, mode, last)) = input.drag.as_mut() {
                     let delta = *position - *last;
                     *last = *position;
-                    self.model.drag(*mode, [delta.x.into(), delta.y.into()], bounds.height.into());
-                    return Some(shader::Action::capture());
+                    let cam = self.model.drag(*mode, [delta.x.into(), delta.y.into()], bounds.height.into());
+                    return Some(shader::Action::publish(Message::Camera(cam)));
                 }
-                // Freeze the shared pick at the last in-bounds corner until re-entry.
+                // Freeze the shared cursor at the last in-bounds corner until re-entry.
                 if !selecting || bounds.contains(*position) {
-                    track(*position);
+                    let cur = track(*position, &mut input.projected);
+                    return Some(shader::Action::publish(Message::Cursor(cur)));
                 }
                 return None;
             }
             Event::Mouse(Mouse::ButtonReleased(button)) if input.drag.is_some_and(|(b, ..)| b == *button) => {
                 input.drag = None;
                 if let Some(position) = cursor.position_over(bounds) {
-                    track(position);
+                    let cur = track(position, &mut input.projected);
+                    return Some(shader::Action::publish(Message::Cursor(cur)));
                 }
             }
             Event::Mouse(Mouse::CursorLeft) | Event::Window(window::Event::Unfocused) => {
                 input.drag = None;
-                if !selecting {
-                    (self.track)(None);
-                }
                 if matches!(event, Event::Window(_)) {
                     input.shift = false;
+                }
+                if !selecting {
+                    return Some(shader::Action::publish(Message::Cursor(None)));
                 }
                 return None;
             }
             Event::Mouse(Mouse::WheelScrolled { delta }) => {
                 let position = cursor.position_over(bounds)?;
-                self.model.scroll(local(position), *delta);
-                if input.drag.is_none() {
-                    track(position);
-                }
+                let cam = self.model.scroll(local(position), *delta);
+                return Some(shader::Action::publish(Message::Camera(cam)));
             }
             _ => return None,
         }
@@ -237,25 +198,17 @@ impl<F: Fn(), C: Fn(), S: Fn(Intent), T: Fn(Option<Pick>)> shader::Program<()>
     fn draw(&self, _: &Self::State, _: mouse::Cursor, bounds: Rectangle) -> Viewport {
         self.model.set_viewport(bounds.width, bounds.height);
         Viewport {
-            node_hover_only: self.options.node_hover_only,
-            model_revision: self.options.model_revision,
-            materials: self.options.materials.clone(),
-            deformed: self.options.deformed.clone(),
-            frame_force: self.options.frame_force.clone(),
-            shell_force: self.options.shell_force.clone(),
-            preview: self.options.preview,
-            dark: self.options.dark,
-            selection: self.selection.clone(),
-            geometry: self.geometry.clone(),
-            restraints: self.restraints.clone(),
-            frame_properties: self.options.frame_properties.clone(),
-            shell_properties: self.options.shell_properties.clone(),
-            shell_sections: self.options.shell_sections.clone(),
-            frame_sections: self.options.frame_sections.clone(),
-            loads: self.options.loads.clone(),
-            displayed_case: self.options.displayed_case.clone(),
-            camera: self.model.camera().get(),
-            visible: self.options.visible,
+            node_hover_only: self.state.viewport.node_hover_only,
+            model_revision: self.state.revision,
+            deformed: self.state.viewport.deformed.clone(),
+            frame_force: self.state.viewport.frame_force.clone(),
+            shell_force: self.state.viewport.shell_force.clone(),
+            preview: self.state.viewport.preview,
+            dark: self.settings.dark,
+            state: self.state.clone(),
+            displayed_case: self.state.viewport.displayed_case,
+            camera: self.model.camera(),
+            visible: self.state.viewport.visibility,
         }
     }
 }

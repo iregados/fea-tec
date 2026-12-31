@@ -5,6 +5,7 @@ use faer::sparse::{SparseColMat, Triplet};
 
 use super::inertia::Inertia;
 use super::mesh::{AREA_EPS, SectionError, SectionMesh};
+use crate::core::util::is_positive;
 
 pub(super) struct Warping {
     pub(super) torsion_constant: f64,
@@ -30,7 +31,7 @@ pub(super) fn evaluate(
 
     let Inertia { i22, i33, i23, .. } = *inertia;
     let det = i22 * i33 - i23 * i23;
-    if !det.is_finite() || det <= 0.0 {
+    if !is_positive(det) {
         return Err(SectionError::DegenerateArea);
     }
     let inv_det = 1.0 / det;
@@ -119,7 +120,7 @@ pub(super) fn evaluate(
     if !j.is_finite()
         || [shear_area_2, shear_area_3, principal_shear_areas[0], principal_shear_areas[1]]
             .iter()
-            .any(|&v| !v.is_finite() || v <= 0.0)
+            .any(|&v| !is_positive(v))
     {
         return Err(SectionError::SolverFailed);
     }

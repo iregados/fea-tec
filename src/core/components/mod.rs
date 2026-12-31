@@ -29,9 +29,9 @@ pub(crate) use tab_selector::tab_selector;
 pub(crate) use toggle::{toggle, tri_toggle};
 pub(crate) use tree::{TreeNode, tree, tree_action};
 
-pub(crate) fn text_button<'a>(
+pub(crate) fn text_button<'a, M: 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
-) -> iced::widget::Button<'a, ()> {
+) -> iced::widget::Button<'a, M> {
     use crate::core::theme::{sizes, typography};
     use iced::widget::{button, text};
 
@@ -41,8 +41,8 @@ pub(crate) fn text_button<'a>(
         .height(sizes::BUTTON_HEIGHT)
 }
 
-pub(crate) fn muted_button<'a>(
+pub(crate) fn muted_button<'a, M: 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
-) -> iced::widget::Button<'a, ()> {
+) -> iced::widget::Button<'a, M> {
     text_button(label).style(style::muted_button_style)
 }

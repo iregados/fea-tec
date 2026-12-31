@@ -1,18 +1,18 @@
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::rc::Rc;
+use crate::core::DefinitionAction;
+use crate::models::utils::{EntityId, EntityStore};
+use std::collections::BTreeSet;
 use std::ops::Range;
-use std::sync::{Arc, Weak};
 
-use futures_signals::signal::{Mutable, Signal};
-
-use crate::models::load::{FrameLoad, LoadCaseId, NodalLoad, ShellLoad};
-use crate::models::material::MaterialId;
-use crate::models::restraint::Restraint;
-use crate::models::frame_section::FrameSectionId;
+use crate::models::geometry::{FrameId, NodeId, ShellId};
+use crate::models::load::LoadCaseId;
+use crate::models::definitions::material::MaterialId;
+use crate::models::definitions::frame_section::FrameSectionId;
 use crate::models::selection::Object;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Branch {
+pub(crate) enum Branch {
     Nodes,
     Frames,
     Shells,
@@ -20,124 +20,112 @@ pub(super) enum Branch {
     Materials,
     FrameSections,
     ShellSections,
-    ShellSection(crate::models::shell_section::ShellSectionId),
+    ShellSection(crate::models::definitions::shell_section::ShellSectionId),
     Cases,
     Geometry(Object),
     Material(MaterialId),
     FrameSection(FrameSectionId),
     Case(LoadCaseId),
     Reference(Object),
-    NodalLoads(LoadCaseId),
+    NodeLoads(LoadCaseId),
     FrameLoads(LoadCaseId),
     ShellLoads(LoadCaseId),
 }
 
+#[derive(Clone)]
+pub(crate) enum Message {
+    ScrollTo(usize),
+    ToggleBranch(Branch),
+    SelectObject(Object),
+    OpenDefinition(DefinitionAction),
+}
+
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    tree_toggles: Mutable<BTreeSet<Branch>>,
-    first_row: Mutable<usize>,
-    pub(super) restraints: Cursor<Restraint>,
-    pub(super) nodal_loads: Cursor<NodalLoad>,
-    pub(super) frame_loads: Cursor<FrameLoad>,
-    pub(super) shell_loads: Cursor<ShellLoad>,
+    tree_toggles: BTreeSet<Branch>,
+    first_row: usize,
+    pub(super) restraints: Cursor<NodeId>,
+    pub(super) node_loads: Cursor<NodeId>,
+    pub(super) frame_loads: Cursor<FrameId>,
+    pub(super) shell_loads: Cursor<ShellId>,
 }
 
-// A weak bookmark avoids retaining old model data or forcing a full map
-// clone on edit. Arc::make_mut invalidates it even for in-place changes.
-struct Bookmark<T> {
-    source: Weak<BTreeMap<usize, T>>,
-    position: usize,
-    key: usize,
+// EntityStore removals can reorder dense entries. Cache only the sorted IDs for
+// the visible branch; `revision` invalidates on edits/loads and `source`
+// distinguishes stores across load cases within the same revision.
+struct Order<K> {
+    revision: u64,
+    source: usize,
+    ids: Rc<[K]>,
 }
 
-pub(super) struct Cursor<T>(Cell<Option<Bookmark<T>>>);
+pub(super) struct Cursor<K>(RefCell<Option<Order<K>>>);
 
-impl<T> Default for Cursor<T> {
+impl<K> Default for Cursor<K> {
     fn default() -> Self {
-        Self(Cell::new(None))
+        Self(RefCell::new(None))
     }
 }
 
-impl<T> Cursor<T> {
-    pub(super) fn entries<'a>(
+impl<K: EntityId> Cursor<K> {
+    pub(super) fn entries<'a, T>(
         &self,
-        map: &'a Arc<BTreeMap<usize, T>>,
+        items: &'a EntityStore<K, T>,
+        revision: u64,
         rows: Range<usize>,
-    ) -> impl Iterator<Item = (&'a usize, &'a T)> {
-        let source = Arc::downgrade(map);
-        let position = rows.start;
-        let from_end = map.len().saturating_sub(position).saturating_sub(1);
-        // Seek from the closest of the previous window and the two ends.
-        let entry = match self.0.take() {
-            Some(last) if source.ptr_eq(&last.source)
-                && last.position.abs_diff(position) <= position.min(from_end) =>
-            {
-                if position >= last.position {
-                    map.range(last.key..).nth(position - last.position)
-                } else {
-                    map.range(..=last.key).nth_back(last.position - position)
-                }
-            }
-            _ if position <= from_end => map.iter().nth(position),
-            _ => map.iter().nth_back(from_end),
-        };
-        let key = entry.map(|(&key, _)| key);
-        self.0.set(key.map(|key| Bookmark { source, position, key }));
-        key.into_iter().flat_map(move |key| map.range(key..)).take(rows.len())
+    ) -> impl Iterator<Item = (K, &'a T)> + use<'a, K, T> {
+        let mut cache = self.0.borrow_mut();
+        let source = std::ptr::from_ref(items) as usize;
+        if cache.as_ref().is_some_and(|order| order.revision != revision || order.source != source) {
+            *cache = None;
+        }
+        let order = cache.get_or_insert_with(|| {
+            let mut ids: Vec<_> = items.ids().collect();
+            ids.sort_unstable();
+            Order { revision, source, ids: ids.into() }
+        });
+        let ids = Rc::clone(&order.ids);
+        rows.filter_map(move |row| {
+            let id = *ids.get(row)?;
+            Some((id, items.get(id)?))
+        })
     }
 }
 
 impl ViewModel {
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        futures_signals::map_ref! {
-            let _branches = self.tree_toggles.signal_ref(|_| ()),
-            let _row = self.first_row.signal() => ()
-        }
-    }
-
-    pub(crate) fn scroll_to(&self, row: usize) {
-        self.first_row.set_neq(row);
+    pub(crate) fn scroll_to(&mut self, row: usize) {
+        self.first_row = row;
     }
 
     pub(super) fn first_row(&self) -> usize {
-        self.first_row.get()
-    }
-
-    /// Visit expanded indices in display order without scanning collapsed objects.
-    pub(super) fn for_each_expanded(
-        &self,
-        object: fn(usize) -> Object,
-        count: usize,
-        mut visit: impl FnMut(usize),
-    ) {
-        let branches = self.tree_toggles.lock_ref();
-        let range = Branch::Geometry(object(0))..Branch::Geometry(object(count));
-        for branch in branches.range(range) {
-            if let Branch::Geometry(Object::Node(i) | Object::Frame(i) | Object::Shell(i)) = branch {
-                visit(*i);
-            }
-        }
+        self.first_row
     }
 
     pub(super) fn expanded(&self, branch: &Branch) -> bool {
-        self.tree_toggles.lock_ref().contains(branch)
+        self.tree_toggles.contains(branch)
     }
 
-    pub(super) fn toggle_branch(&self, branch: Branch) {
-        let mut toggles = self.tree_toggles.lock_mut();
-        if !toggles.remove(&branch) {
-            toggles.insert(branch);
+    pub(super) fn toggle_branch(&mut self, branch: Branch) {
+        if !self.tree_toggles.remove(&branch) {
+            self.tree_toggles.insert(branch);
         }
     }
 
-    pub(crate) fn geometry_removed(&self) {
+    pub(crate) fn geometry_removed(&mut self) {
         self.tree_toggles
-            .lock_mut()
             .retain(|b| !matches!(b, Branch::Geometry(_)));
     }
 
-    pub(crate) fn reset_for_model(&self) {
+    pub(crate) fn reset_for_model(&mut self) {
         self.scroll_to(0);
-        self.tree_toggles.lock_mut().clear();
+        self.tree_toggles.clear();
+    }
+
+    pub(crate) fn update(&mut self, message: Message) {
+        match message {
+            Message::ScrollTo(row) => self.scroll_to(row),
+            Message::ToggleBranch(branch) => self.toggle_branch(branch),
+            Message::SelectObject(_) | Message::OpenDefinition(_) => {}
+        }
     }
 }

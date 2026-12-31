@@ -1,9 +1,23 @@
 use crate::eng::fem_solver::api::Error;
 use crate::models::{
     geometry::{Axes, ShellNodes},
-    shell_force::{ShellContour, ShellForceComponent, ShellForceCorner, ShellForceCorners},
+    output::forces::shell_force::{ShellContour, ShellForceComponent, ShellForceCorner, ShellForceCorners},
 };
 use super::SolvedCase;
+
+/// Column index in `[F11, F22, F12, M11, M22, M12, V13, V23]`.
+const fn component_index(component: ShellForceComponent) -> usize {
+    match component {
+        ShellForceComponent::F11 => 0,
+        ShellForceComponent::F22 => 1,
+        ShellForceComponent::F12 => 2,
+        ShellForceComponent::M11 => 3,
+        ShellForceComponent::M22 => 4,
+        ShellForceComponent::M12 => 5,
+        ShellForceComponent::V13 => 6,
+        ShellForceComponent::V23 => 7,
+    }
+}
 
 #[inline]
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -48,7 +62,7 @@ fn corner_values(
         | ShellForceComponent::F12
         | ShellForceComponent::V13
         | ShellForceComponent::V23 => {
-            let idx = component.index();
+            let idx = component_index(component);
             for (dst, row) in out[..n].iter_mut().zip(rows) {
                 if !row[idx].is_finite() {
                     return Err(Error::NonFiniteResult);
@@ -134,14 +148,14 @@ pub(crate) fn shell_contours(
     component: ShellForceComponent,
 ) -> Result<Vec<ShellContour>, Error> {
     let SolvedCase { model, shell_resultants, .. } = result;
-    if shell_resultants.len() != model.shell_corner_count() {
+    if shell_resultants.len() != crate::core::domain::geometry::shell::corner_count(&model.shells) {
         return Err(Error::NonFiniteResult);
     }
 
     let mut contours = Vec::with_capacity(model.shells.len());
     let mut offset = 0;
 
-    let position = |id: usize| -> Result<[f64; 3], Error> {
+    let position = |id: crate::models::NodeId| -> Result<[f64; 3], Error> {
         let node = model.nodes.get(id).ok_or(Error::InvalidNode(id))?;
         if node.position.iter().any(|v| !v.is_finite()) {
             return Err(Error::NonFiniteResult);
@@ -149,7 +163,7 @@ pub(crate) fn shell_contours(
         Ok(node.position)
     };
 
-    for shell in &model.shells {
+    for (_, shell) in model.shells.iter() {
         let corners = match shell.nodes {
             ShellNodes::Triangle([a, b, c]) => {
                 let rows = &shell_resultants[offset..offset + 3];

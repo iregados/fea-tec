@@ -1,22 +1,30 @@
-use futures_signals::signal::{Mutable, ReadOnlyMutable};
+use super::super::domain::{Dialog, FileAction, Mode, ViewAction};
 
-use super::super::domain::Mode;
+#[derive(Clone, Copy)]
+pub(crate) enum Message {
+    File(FileAction),
+    Undo,
+    Redo,
+    ToggleMode(Mode),
+    View(ViewAction),
+    Open(Dialog),
+}
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    mode: Mutable<Option<Mode>>,
+    mode: Option<Mode>,
 }
 
 impl ViewModel {
-    pub(crate) fn mode(&self) -> ReadOnlyMutable<Option<Mode>> {
-        self.mode.read_only()
+    pub(crate) fn mode(&self) -> Option<Mode> {
+        self.mode
     }
 
-    pub(crate) fn cancel(&self) {
-        self.mode.set_neq(None);
+    pub(crate) fn cancel(&mut self) {
+        self.mode = None;
     }
 
-    pub(super) fn toggle(&self, mode: Mode) {
-        self.mode.set((self.mode.get() != Some(mode)).then_some(mode));
+    pub(crate) fn toggle(&mut self, mode: Mode) {
+        self.mode = (self.mode != Some(mode)).then_some(mode);
     }
 }

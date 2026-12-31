@@ -4,7 +4,7 @@ use iced::{Element, Fill, Theme, border};
 use super::view_model::Action;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn view<'a>(on_action: impl Fn(Action) + 'a) -> Element<'a, ()> {
+pub(crate) fn view<'a>() -> Element<'a, Action> {
     let title = text(crate::core::APP_NAME)
         .size(typography::NORMAL)
         .width(Fill)
@@ -29,7 +29,7 @@ pub(crate) fn view<'a>(on_action: impl Fn(Action) + 'a) -> Element<'a, ()> {
     .width(Fill)
     .into();
 
-    container(bar.map(on_action))
+    container(bar)
         .style(|theme| container::Style::default()
             .background(colors::get(theme).panel)
             .border(border::rounded(border::top(sizes::WINDOW_RADIUS))))

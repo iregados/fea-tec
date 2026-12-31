@@ -10,22 +10,15 @@ mod selection;
 mod shell_contour;
 mod shells;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use futures_signals::signal::ReadOnlyMutable;
 use iced::{Rectangle, wgpu, widget::shader};
 
 use super::super::Camera;
 use crate::core::theme::sizes;
-use crate::models::frame_property::FrameProperty;
-use crate::models::frame_section::FrameSection;
-use crate::models::shell_property::ShellProperty;
-use crate::models::shell_section::ShellSectionLibrary;
-use crate::models::selection::{SelectionBox, SelectionModel};
-use crate::models::visibility::{LoadKind, Visibility};
-use crate::models::{geometry::Geometry, load::LoadState, restraint::RestraintMap};
-use loads::{FrameBatch, NodalBatch, PrepareContext, ShellBatch};
+use crate::models::state::{ModelState, SelectionBox};
+use crate::models::viewport::{LoadKind, Visibility};
+use loads::{FrameBatch, NodeBatch, PrepareContext, ShellBatch};
 use local_axes::LocalAxesBatch;
 use restraints::RestraintBatch;
 use selection::{SelectionFlags, instance_buffer};
@@ -36,33 +29,30 @@ const STRIDE: u64 = size_of::<[f32; 3]>() as u64;
 pub(super) struct Viewport {
     pub(super) node_hover_only: bool,
     pub(super) model_revision: u64,
-    pub(super) materials: ReadOnlyMutable<Vec<crate::models::material::Material>>,
-    pub(super) deformed: Option<Arc<crate::models::deformed::DeformedView>>,
-    pub(super) frame_force: Option<Arc<crate::models::frame_force::FrameForceView>>,
-    pub(super) shell_force: Option<Arc<crate::models::shell_force::ShellForceView>>,
+    pub(super) deformed: Option<Arc<crate::models::output::deformed::DeformedView>>,
+    pub(super) frame_force: Option<Arc<crate::models::output::forces::frame_force::FrameForceView>>,
+    pub(super) shell_force: Option<Arc<crate::models::output::forces::shell_force::ShellForceView>>,
     pub(super) preview: Option<[f64; 3]>,
     pub(super) dark: bool,
-    pub(super) geometry: Geometry,
-    pub(super) restraints: Arc<RestraintMap>,
-    pub(super) frame_properties: ReadOnlyMutable<BTreeMap<usize, FrameProperty>>,
-    pub(super) shell_properties: ReadOnlyMutable<BTreeMap<usize, ShellProperty>>,
-    pub(super) shell_sections: ReadOnlyMutable<ShellSectionLibrary>,
-    pub(super) frame_sections: ReadOnlyMutable<Vec<FrameSection>>,
-    pub(super) loads: ReadOnlyMutable<LoadState>,
-    pub(super) displayed_case: ReadOnlyMutable<Option<crate::models::load::LoadCaseId>>,
-    pub(super) selection: SelectionModel,
+    pub(super) state: ModelState,
+    pub(super) displayed_case: Option<crate::models::load::LoadCaseId>,
     pub(super) camera: Camera,
     pub(super) visible: Visibility,
 }
 
 impl Viewport {
     fn uniforms(&self, bounds: &Rectangle, scale: f32, area: Option<SelectionBox>) -> [u32; 36] {
-        let draft = self.selection.draft.lock_ref();
-        let anchor = draft.frame_start.or_else(|| draft.shell_corners.last().copied());
-        let cursor = draft.cursor.filter(|_| anchor.is_some());
-        let [sx, sy] = cursor.map_or([0.0; 2], |p| p.screen);
-        let [ax, ay] = anchor.map_or([0.0; 2], |i| {
-            self.camera.project(self.geometry.nodes.lock_ref()[i].position)
+        let cursor = self.state.viewport.cursor;
+        let anchor = self.state.creation.frame.start
+            .or_else(|| self.state.creation.shell.corners.last().copied());
+        let preview_cursor = cursor.filter(|_| anchor.is_some());
+        let [sx, sy] = preview_cursor.map_or([0.0; 2], |p| p.screen);
+        let [ax, ay] = anchor.map_or([0.0; 2], |id| {
+            self.state
+                .geometry
+                .nodes
+                .get(id)
+                .map_or([0.0; 2], |n| self.camera.project(n.position))
         });
         let [x0, y0, x1, y1] = area.map_or([0.0; 4], |a| {
             [a.start[0], a.start[1], a.end[0], a.end[1]]
@@ -88,14 +78,20 @@ impl Viewport {
             bounds.width, bounds.height, self.camera.pixels_per_unit as f32, f32::from(area.is_some()),
             x0, y0, x1, y1,
             sx, sy, 0.0, 0.0,
-            ax as f32, ay as f32, f32::from(anchor.is_some()), f32::from(cursor.is_some()),
+            ax as f32, ay as f32, f32::from(anchor.is_some()), f32::from(preview_cursor.is_some()),
             0.0, 0.0, 0.0, 0.0, // Palette index, padding and preview displacement.
         ].map(f32::to_bits);
         // WGSL hover is a pair of integer instance indices after the cursor.
-        let hover = draft.cursor.filter(|_| area.is_none());
-        data[26] = hover.and_then(|p| p.node).map_or(u32::MAX, |i| i as u32);
-        data[27] = hover.filter(|_| !self.node_hover_only)
-            .and_then(|p| p.frame).map_or(u32::MAX, |i| i as u32);
+        let hover = cursor.filter(|_| area.is_none());
+        data[26] = hover
+            .and_then(|p| p.node)
+            .and_then(|id| self.state.geometry.nodes.dense_index(id))
+            .map_or(u32::MAX, |i| i as u32);
+        data[27] = hover
+            .filter(|_| !self.node_hover_only)
+            .and_then(|p| p.frame)
+            .and_then(|id| self.state.geometry.frames.dense_index(id))
+            .map_or(u32::MAX, |i| i as u32);
         data[32] = u32::from(self.dark);
         if let Some(delta) = self.preview {
             let [px, py] = self.camera.project(delta);
@@ -111,11 +107,12 @@ pub(super) struct Pipeline {
     uniforms: wgpu::Buffer,
     bindings: wgpu::BindGroup,
     uploaded: Option<[u32; 36]>,
-    revision: u64,
+    node_revision: u64,
+    frame_revision: (u64, u64),
     frame_pipeline: wgpu::RenderPipeline,
     frame_bindings: wgpu::BindGroup,
     endpoints: wgpu::Buffer,
-    frame_flags: SelectionFlags,
+    frame_flags: SelectionFlags<crate::models::geometry::FrameId>,
     frame_count: u32,
     shells: shells::Batch,
     shell_contour: shell_contour::Batch,
@@ -124,14 +121,14 @@ pub(super) struct Pipeline {
     frame_diagram: frame_diagram::Batch,
     restraints: RestraintBatch,
     local_axes: LocalAxesBatch,
-    nodal_loads: NodalBatch,
+    node_loads: NodeBatch,
     frame_loads: FrameBatch,
     shell_loads: ShellBatch,
     labels: labels::Batch,
     node_pipeline: wgpu::RenderPipeline,
     node_bindings: wgpu::BindGroup,
     positions: wgpu::Buffer,
-    node_flags: SelectionFlags,
+    node_flags: SelectionFlags<crate::models::geometry::NodeId>,
     count: u32,
 }
 
@@ -146,7 +143,7 @@ impl shader::Primitive for Viewport {
         bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
-        let area = self.selection.area();
+        let area = self.state.viewport.selection_box();
         let data = self.uniforms(bounds, viewport.scale_factor(), area);
         if pipeline.uploaded != Some(data) {
             queue.write_buffer(&pipeline.uniforms, 0, data.map(u32::to_ne_bytes).as_flattened());
@@ -167,83 +164,78 @@ impl shader::Primitive for Viewport {
             pipeline.frame_diagram.prepare(device, queue, view);
         }
 
-        // Preserve the unchanged prefix unless multiple deletions happened between draws.
-        let change = self.geometry.compaction.get();
-        if change.revision != pipeline.revision {
-            if change.revision == pipeline.revision + 1 {
-                if let Some(first) = change.first_node {
-                    pipeline.count = pipeline.count.min(first as u32);
-                }
-                if let Some(first) = change.first_frame {
-                    pipeline.frame_count = pipeline.frame_count.min(first as u32);
-                }
-                if let Some(first) = change.first_shell {
-                    pipeline.shells.invalidate_from(first);
-                }
-            } else {
-                pipeline.shells.invalidate_from(0);
-                pipeline.count = 0;
-                pipeline.frame_count = 0;
-            }
-            pipeline.revision = change.revision;
-        }
-        let nodes = self.geometry.nodes.lock_ref();
-        let draft = self.selection.draft.lock_ref();
+        let nodes = &self.state.geometry.nodes;
         pipeline.shells.prepare(
-            device, queue, &self.geometry.shells.lock_ref(),
-            &draft.shell_corners, self.selection.shells.get_cloned(),
-            draft.cursor.filter(|_| area.is_none() && !self.node_hover_only).and_then(|p| p.shell),
+            device,
+            queue,
+            nodes,
+            &self.state.geometry.shells,
+            shells::ShellInteraction {
+                corners: &self.state.creation.shell.corners,
+                selected: self.state.selection.shells.clone(),
+                hover: self.state.viewport.cursor
+                    .filter(|_| area.is_none() && !self.node_hover_only)
+                    .and_then(|p| p.shell),
+            },
         );
-        drop(draft);
         if self.visible.nodes && self.visible.restraints {
-            pipeline.restraints.prepare(device, queue, &self.restraints, &nodes, change.revision);
+            pipeline.restraints.prepare(
+                device,
+                queue,
+                &self.state.assignments.restraints,
+                nodes,
+                self.model_revision,
+            );
         }
-        let frames = self.geometry.frames.lock_ref();
+        let frames = &self.state.geometry.frames;
         if self.visible.shells && self.visible.extruded {
-            pipeline.extruded.prepare_shells(device, queue, self, &nodes);
+            pipeline.extruded.prepare_shells(device, queue, self, nodes);
         }
         if self.visible.frames && self.visible.extruded {
-            let properties = self.frame_properties.lock_ref();
-            let sections = self.frame_sections.lock_ref();
+            let properties = &self.state.assignments.frame_assignments;
+            let sections = &self.state.definitions.frame_sections;
             pipeline.extruded.prepare_frames(extruded::FrameExtrudedInput {
                 device,
                 queue,
-                revision: change.revision,
                 model_revision: self.model_revision,
-                nodes: &nodes,
-                frames: &frames,
-                properties: &properties,
-                sections: &sections,
+                nodes,
+                frames,
+                properties,
+                sections,
             });
         }
         if self.visible.shells && self.visible.shell_local_axes {
             pipeline.local_axes.prepare_shells(
-                device, queue, change, &nodes, &self.geometry.shells.lock_ref(),
+                device, queue, nodes, &self.state.geometry.shells,
             );
         }
         if self.visible.frames && self.visible.frame_local_axes {
-            pipeline.local_axes.prepare_frames(device, queue, change, &nodes, &frames);
+            pipeline.local_axes.prepare_frames(device, queue, nodes, frames);
         }
         if self.visible.nodes && self.visible.node_local_axes {
-            pipeline.local_axes.prepare_nodes(device, queue, change, &nodes);
+            pipeline.local_axes.prepare_nodes(device, queue, nodes);
         }
         if self.visible.loads {
-            let loads = self.loads.lock_ref();
-            let selected = *self.displayed_case.lock_ref();
-            let case = super::visible_case(&loads, selected);
+            let loads = &self.state.assignments.loads;
+            let selected = self.displayed_case;
+            let case = super::visible_case(loads, selected);
             let ctx = PrepareContext {
                 device,
                 queue,
                 visible: self.visible.load_axis,
-                revision: change.revision,
             };
             match self.visible.load_kind {
-                LoadKind::Node => pipeline.nodal_loads.prepare(&ctx, case.into_iter(), &nodes),
-                LoadKind::Frame => pipeline.frame_loads.prepare(&ctx, case.into_iter(), &nodes, &frames),
+                LoadKind::Node => pipeline.node_loads.prepare(&ctx, case.into_iter(), nodes),
+                LoadKind::Frame => pipeline.frame_loads.prepare(&ctx, case.into_iter(), nodes, frames),
                 LoadKind::Shell => pipeline.shell_loads.prepare(
-                    &ctx, case.into_iter(), &nodes, &self.geometry.shells.lock_ref(),
+                    &ctx, case.into_iter(), nodes, &self.state.geometry.shells,
                 ),
             }
+        }
+        let frame_revision = (nodes.revision(), frames.revision());
+        if pipeline.frame_revision != frame_revision {
+            pipeline.frame_count = 0;
+            pipeline.frame_revision = frame_revision;
         }
         let frame_count = frames.len() as u64;
         if frame_count * 2 * STRIDE > pipeline.endpoints.size() {
@@ -252,19 +244,25 @@ impl shader::Primitive for Viewport {
             pipeline.frame_flags = SelectionFlags::new(device, capacity);
             pipeline.frame_count = 0;
         }
-        pipeline.frame_flags.update(queue, self.selection.frames.get_cloned());
+        pipeline.frame_flags.update(queue, frames, self.state.selection.frames.clone());
         let first = u64::from(pipeline.frame_count);
         if frame_count > first {
             let size = wgpu::BufferSize::new((frame_count - first) * 2 * STRIDE).unwrap();
             let Some(mut bytes) = queue.write_buffer_with(&pipeline.endpoints, first * 2 * STRIDE, size) else {
                 return;
             };
-            let indices = frames[first as usize..].iter().flat_map(|f| f.nodes);
+            let indices = frames.values().skip(first as usize).flat_map(|f| f.nodes);
             let (endpoints, _) = bytes.as_chunks_mut::<{ STRIDE as usize }>();
             for (dst, i) in endpoints.iter_mut().zip(indices) {
-                dst.copy_from_slice(nodes[i].position.map(|v| (v as f32).to_ne_bytes()).as_flattened());
+                let pos = nodes.get(i).map_or([0.0; 3], |n| n.position);
+                dst.copy_from_slice(pos.map(|v| (v as f32).to_ne_bytes()).as_flattened());
             }
             pipeline.frame_count = frame_count as u32;
+        }
+        let node_revision = nodes.revision();
+        if pipeline.node_revision != node_revision {
+            pipeline.count = 0;
+            pipeline.node_revision = node_revision;
         }
         let count = nodes.len() as u64;
         if count * STRIDE > pipeline.positions.size() {
@@ -275,7 +273,7 @@ impl shader::Primitive for Viewport {
             pipeline.node_flags = SelectionFlags::new(device, capacity);
             pipeline.count = 0;
         }
-        pipeline.node_flags.update(queue, self.selection.nodes.get_cloned());
+        pipeline.node_flags.update(queue, nodes, self.state.selection.nodes.clone());
         let start = u64::from(pipeline.count);
         if count > start {
             let size = wgpu::BufferSize::new((count - start) * STRIDE).unwrap();
@@ -283,7 +281,7 @@ impl shader::Primitive for Viewport {
                 return;
             };
             let (positions, _) = bytes.as_chunks_mut::<{ STRIDE as usize }>();
-            for (dst, node) in positions.iter_mut().zip(&nodes[start as usize..]) {
+            for (dst, node) in positions.iter_mut().zip(nodes.values().skip(start as usize)) {
                 dst.copy_from_slice(node.position.map(|v| (v as f32).to_ne_bytes()).as_flattened());
             }
             pipeline.count = count as u32;
@@ -339,7 +337,7 @@ impl shader::Primitive for Viewport {
             pipeline.local_axes.draw_nodes(pass);
         }
         if self.visible.loads && self.visible.load_kind == LoadKind::Node {
-            pipeline.nodal_loads.draw(pass);
+            pipeline.node_loads.draw(pass);
         }
         if self.visible.nodes && pipeline.count > 0 {
             pass.set_pipeline(&pipeline.node_pipeline);

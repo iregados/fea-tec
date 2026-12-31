@@ -3,8 +3,8 @@ use iced::advanced::text::{Paragraph as _, Renderer as _};
 use iced::advanced::{Layout, Widget, layout, mouse, renderer, text, widget::Tree};
 use iced::{Border, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, alignment};
 
-use super::ViewOptions;
 use crate::core::theme::{colors, sizes, typography};
+use crate::models::state::ModelState;
 
 type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
@@ -14,12 +14,13 @@ pub(super) struct NodeTooltip {
 }
 
 impl NodeTooltip {
-    pub(super) fn from_hover(options: &ViewOptions) -> Option<Self> {
-        let view = options.deformed.as_ref()?;
-        let pick = options.selection.draft.lock_ref().cursor?;
-        let id = pick.node.filter(|_| options.visible.nodes)?;
-        let [ux, uy, uz, rx, ry, rz] = *view.displacements.get(id)?;
-        let nodes = options.geometry.nodes.lock_ref();
+    pub(super) fn from_hover(state: &ModelState) -> Option<Self> {
+        let view = state.viewport.deformed.as_ref()?;
+        let cursor = state.viewport.cursor?;
+        let id = cursor.node.filter(|_| state.viewport.visibility.nodes)?;
+        let nodes = &state.geometry.nodes;
+        let index = nodes.dense_index(id)?;
+        let [ux, uy, uz, rx, ry, rz] = *view.displacements.get(index)?;
         let label = &nodes.get(id)?.label;
         let content = format!(
             "Node {label} · Global\n\
@@ -37,7 +38,7 @@ impl NodeTooltip {
             shaping: text::Shaping::Advanced,
             wrapping: text::Wrapping::None,
         });
-        Some(Self { screen: pick.screen, paragraph })
+        Some(Self { screen: cursor.screen, paragraph })
     }
 }
 

@@ -1,69 +1,103 @@
-use std::collections::HashMap;
+use crate::core::domain::definitions::frame_section::{evaluate, polygon};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
 
-use futures_signals::signal::{Mutable, Signal};
+use iced::Task;
 
 use super::super::domain::{Draft, EvalJob, FrameSectionKind, Session, ShapeDraft};
-use crate::models::frame_section::{EvaluatedFrameSection, FrameSection, FrameSectionId};
+use crate::models::definitions::frame_section::{EvaluatedFrameSection, FrameSection, FrameSectionId};
+use crate::models::utils::EntityStore;
 
 pub(super) type PreviewKey = (u64, u64, u64, u8, bool);
 
+#[derive(Clone, Copy)]
+pub(crate) enum DimField {
+    Width,
+    Height,
+    Diameter,
+    FlangeWidth,
+    FlangeThickness,
+    TopFlangeWidth,
+    BottomFlangeWidth,
+    TopFlangeThickness,
+    BottomFlangeThickness,
+    WebThickness,
+    OuterDiameter,
+    WallThickness,
+}
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Add,
+    Select(usize),
+    Delete(usize, FrameSectionId),
+    Save,
+    Cancel,
+    EditName(String),
+    SelectKind(FrameSectionKind),
+    EditDim(DimField, String),
+    Evaluated {
+        job: EvalJob,
+        result: Option<Arc<EvaluatedFrameSection>>,
+    },
+}
+
 pub(crate) struct ViewModel {
-    notifications: crate::core::notification::Notifications,
-    session: Mutable<Option<Session>>,
+    session: Option<Session>,
     next_session_id: AtomicU64,
-    worker: Mutex<Option<mpsc::Sender<EvalJob>>>,
     preview_cache: Mutex<Option<(PreviewKey, iced::widget::svg::Handle)>>,
 }
 
+impl Default for ViewModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ViewModel {
-    pub(crate) fn new(notifications: crate::core::notification::Notifications) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            notifications,
-            session: Default::default(),
+            session: None,
             next_session_id: Default::default(),
-            worker: Default::default(),
             preview_cache: Default::default(),
         }
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.session.lock_ref().is_some()
+        self.session.is_some()
     }
 
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.session.signal_ref(|_| ())
-    }
-
-    pub(crate) fn open(&self, items: Vec<FrameSection>) {
+    pub(crate) fn open(&mut self, items: &EntityStore<FrameSectionId, FrameSection>) {
         let id = self.next_session_id.fetch_add(1, Ordering::Relaxed) + 1;
-        self.session.set(Some(Session::new(id, items)));
+        let sorted = items.iter_sorted().into_iter().map(|(_, s)| s.clone()).collect();
+        self.session = Some(Session::new(id, sorted));
     }
 
-    pub(crate) fn open_id(&self, items: Vec<FrameSection>, id: FrameSectionId) {
+    pub(crate) fn open_id(&mut self, items: &EntityStore<FrameSectionId, FrameSection>, id: FrameSectionId) {
         let id_num = self.next_session_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut session = Session::new(id_num, items);
+        let sorted = items.iter_sorted().into_iter().map(|(_, s)| s.clone()).collect();
+        let mut session = Session::new(id_num, sorted);
         if let Some(index) = session.items.iter().position(|item| item.frame_section_id == id) {
             session.selected = Some(index);
         }
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn open_new(&self, items: Vec<FrameSection>) {
+    pub(crate) fn open_new(&mut self, items: &EntityStore<FrameSectionId, FrameSection>) {
         let id = self.next_session_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut session = Session::new(id, items);
+        let sorted = items.iter_sorted().into_iter().map(|(_, s)| s.clone()).collect();
+        let mut session = Session::new(id, sorted);
         session.add();
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn cancel(&self) {
-        self.session.set(None);
+    pub(crate) fn cancel(&mut self) {
+        self.session = None;
     }
 
-    pub(super) fn session(&self) -> impl std::ops::Deref<Target = Option<Session>> + '_ {
-        self.session.lock_ref()
+    pub(super) fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
     pub(super) fn preview_svg(
@@ -82,236 +116,214 @@ impl ViewModel {
         handle
     }
 
-    pub(super) fn edit_name(&self, value: String) {
+    pub(crate) fn edit_name(&mut self, value: String) {
         self.update_selected(|draft| draft.name = value);
     }
 
-    pub(super) fn set_kind(&self, kind: FrameSectionKind) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn set_kind(&mut self, kind: FrameSectionKind) {
+        let Some(session) = self.session.as_mut() else { return };
         let Some(index) = session.selected else { return };
         if session.items[index].set_kind(kind) {
             session.error = None;
         }
     }
 
-    pub(super) fn edit_width(&self, value: String) {
+    pub(crate) fn apply_dim(&mut self, field: DimField, value: String) -> Task<Message> {
+        match field {
+            DimField::Width => self.edit_width(value),
+            DimField::Height => self.edit_height(value),
+            DimField::Diameter => self.edit_diameter(value),
+            DimField::FlangeWidth => self.edit_flange_width(value),
+            DimField::FlangeThickness => self.edit_flange_thickness(value),
+            DimField::TopFlangeWidth => self.edit_top_flange_width(value),
+            DimField::BottomFlangeWidth => self.edit_bottom_flange_width(value),
+            DimField::TopFlangeThickness => self.edit_top_flange_thickness(value),
+            DimField::BottomFlangeThickness => self.edit_bottom_flange_thickness(value),
+            DimField::WebThickness => self.edit_web_thickness(value),
+            DimField::OuterDiameter => self.edit_outer_diameter(value),
+            DimField::WallThickness => self.edit_wall_thickness(value),
+        }
+    }
+
+    fn edit_width(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| match draft.shape.as_mut() {
             Some(ShapeDraft::Rectangular { width, .. })
             | Some(ShapeDraft::HollowRectangular { width, .. }) => *width = value,
             _ => {}
-        });
+        })
     }
 
-    pub(super) fn edit_height(&self, value: String) {
+    fn edit_height(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| match draft.shape.as_mut() {
             Some(ShapeDraft::Rectangular { height, .. })
             | Some(ShapeDraft::TSection { height, .. })
             | Some(ShapeDraft::ISection { height, .. })
             | Some(ShapeDraft::HollowRectangular { height, .. }) => *height = value,
             _ => {}
-        });
+        })
     }
 
-    pub(super) fn edit_diameter(&self, value: String) {
+    fn edit_diameter(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::Circular { diameter }) = draft.shape.as_mut() {
                 *diameter = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_flange_width(&self, value: String) {
+    fn edit_flange_width(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::TSection { flange_width, .. }) = draft.shape.as_mut() {
                 *flange_width = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_flange_thickness(&self, value: String) {
+    fn edit_flange_thickness(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| match draft.shape.as_mut() {
             Some(ShapeDraft::TSection { flange_thickness, .. })
             | Some(ShapeDraft::HollowRectangular { flange_thickness, .. }) => {
                 *flange_thickness = value;
             }
             _ => {}
-        });
+        })
     }
 
-    pub(super) fn edit_top_flange_width(&self, value: String) {
+    fn edit_top_flange_width(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::ISection { top_flange_width, .. }) = draft.shape.as_mut() {
                 *top_flange_width = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_bottom_flange_width(&self, value: String) {
+    fn edit_bottom_flange_width(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::ISection { bottom_flange_width, .. }) = draft.shape.as_mut() {
                 *bottom_flange_width = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_top_flange_thickness(&self, value: String) {
+    fn edit_top_flange_thickness(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::ISection { top_flange_thickness, .. }) = draft.shape.as_mut() {
                 *top_flange_thickness = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_bottom_flange_thickness(&self, value: String) {
+    fn edit_bottom_flange_thickness(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::ISection { bottom_flange_thickness, .. }) =
                 draft.shape.as_mut()
             {
                 *bottom_flange_thickness = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_web_thickness(&self, value: String) {
+    fn edit_web_thickness(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| match draft.shape.as_mut() {
             Some(ShapeDraft::TSection { web_thickness, .. })
             | Some(ShapeDraft::ISection { web_thickness, .. })
             | Some(ShapeDraft::HollowRectangular { web_thickness, .. }) => *web_thickness = value,
             _ => {}
-        });
+        })
     }
 
-    pub(super) fn edit_outer_diameter(&self, value: String) {
+    fn edit_outer_diameter(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::HollowCircular { outer_diameter, .. }) = draft.shape.as_mut() {
                 *outer_diameter = value;
             }
-        });
+        })
     }
 
-    pub(super) fn edit_wall_thickness(&self, value: String) {
+    fn edit_wall_thickness(&mut self, value: String) -> Task<Message> {
         self.edit_dimension(|draft| {
             if let Some(ShapeDraft::HollowCircular { wall_thickness, .. }) = draft.shape.as_mut() {
                 *wall_thickness = value;
             }
-        });
+        })
     }
 
-    pub(super) fn add(&self) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn add(&mut self) {
+        if let Some(session) = self.session.as_mut() {
             session.add();
         }
     }
 
-    pub(super) fn select(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn select(&mut self, index: usize) {
+        if let Some(session) = self.session.as_mut() {
             session.selected = Some(index);
             session.error = None;
         }
     }
 
-    pub(super) fn delete(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
-            session.delete(index);
+    pub(crate) fn delete(&mut self, index: usize, validation: Result<(), String>) {
+        if let Some(session) = self.session.as_mut() {
+            match validation {
+                Ok(()) => session.delete(index),
+                Err(error) => {
+                    session.selected = Some(index);
+                    session.error = Some(error);
+                }
+            }
         }
     }
 
-    pub(super) fn save(&self, commit: impl FnOnce(Vec<FrameSection>)) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn save(
+        &mut self,
+        commit: impl FnOnce(EntityStore<FrameSectionId, FrameSection>) -> Result<(), String>,
+    ) {
+        let Some(session) = self.session.as_mut() else { return };
         let items = match session.frame_sections() {
             Ok(items) => items,
             Err((index, error)) => {
                 session.selected = Some(index);
-                session.error = Some(error);
+                session.error = Some(error.into());
                 return;
             }
         };
-        *state = None;
-        drop(state);
-        commit(items);
+        match commit(EntityStore::from_entries(items.into_iter().map(|s| (s.id, s)))) {
+            Ok(()) => self.cancel(),
+            Err(error) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.error = Some(error);
+                }
+            }
+        }
     }
 
-    fn update_selected(&self, edit: impl FnOnce(&mut Draft)) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    fn update_selected(&mut self, edit: impl FnOnce(&mut Draft)) {
+        let Some(session) = self.session.as_mut() else { return };
         let Some(index) = session.selected else { return };
         edit(&mut session.items[index]);
         session.error = None;
     }
 
-    fn edit_dimension(&self, edit: impl FnOnce(&mut Draft)) {
-        let job = {
-            let mut state = self.session.lock_mut();
-            let Some(session) = state.as_mut() else { return };
-            let Some(index) = session.selected else { return };
-            let session_id = session.id;
-            edit(&mut session.items[index]);
-            session.error = None;
-            session.items[index].prepare_evaluation(session_id)
+    fn edit_dimension(&mut self, edit: impl FnOnce(&mut Draft)) -> Task<Message> {
+        let Some(session) = self.session.as_mut() else { return Task::none() };
+        let Some(index) = session.selected else { return Task::none() };
+        let session_id = session.id;
+        edit(&mut session.items[index]);
+        session.error = None;
+        let Some(job) = session.items[index].prepare_evaluation(session_id) else {
+            return Task::none();
         };
-        if let Some(job) = job
-            && let Err(job) = self.enqueue(job)
-            && let Some(session) = self.session.lock_mut().as_mut()
-            && let Some(draft) = session.current_draft(&job)
-        {
-            draft.evaluation_failed(job.shape.polygon());
-        }
+        let shape = job.shape;
+        Task::perform(
+            async move { std::panic::catch_unwind(|| evaluate(shape)).ok().and_then(|r| r.ok()) },
+            move |result| Message::Evaluated { job, result },
+        )
     }
 
-    fn enqueue(&self, job: EvalJob) -> Result<(), EvalJob> {
-        let mut guard = self.worker.lock().unwrap_or_else(|error| error.into_inner());
-        let job = if let Some(tx) = guard.as_ref() {
-            match tx.send(job) {
-                Ok(()) => return Ok(()),
-                Err(err) => err.0,
-            }
-        } else {
-            job
-        };
-
-        let (tx, rx) = mpsc::channel::<EvalJob>();
-        let session = self.session.clone();
-        if let Err(error) = std::thread::Builder::new().spawn(move || worker_loop(rx, session)) {
-            self.notifications.error(format!("Cannot start section evaluation. {error}"));
-            return Err(job);
-        }
-        tx.send(job).map_err(|error| error.0)?;
-        *guard = Some(tx);
-        Ok(())
-    }
-}
-
-fn worker_loop(rx: mpsc::Receiver<EvalJob>, session: Mutable<Option<Session>>) {
-    let mut pending = HashMap::new();
-    while let Ok(first) = rx.recv() {
-        pending.insert((first.session_id, first.draft_id), first);
-        while let Ok(next) = rx.try_recv() {
-            pending.insert((next.session_id, next.draft_id), next);
-        }
-
-        for (_, job) in pending.drain() {
-            let still_current = {
-                let state = session.lock_ref();
-                state.as_ref().is_some_and(|s| {
-                    s.id == job.session_id
-                        && s.items
-                            .iter()
-                            .any(|d| d.id == job.draft_id && d.eval_seq == job.seq)
-                })
-            };
-            if !still_current {
-                continue;
-            }
-
-            let result = std::panic::catch_unwind(|| EvaluatedFrameSection::evaluate(job.shape));
-            let mut state = session.lock_mut();
-            if let Some(draft) = state.as_mut().and_then(|s| s.current_draft(&job)) {
-                match result {
-                    Ok(result) => draft.apply_eval_result(job.shape, result),
-                    Err(_) => draft.evaluation_failed(job.shape.polygon()),
-                }
+    pub(crate) fn apply_evaluated(&mut self, job: EvalJob, result: Option<Arc<EvaluatedFrameSection>>) {
+        if let Some(draft) = self.session.as_mut().and_then(|s| s.current_draft(&job)) {
+            match result {
+                Some(result) => draft.apply_eval_result(job.shape, Ok(result)),
+                None => draft.evaluation_failed(polygon(job.shape)),
             }
         }
     }

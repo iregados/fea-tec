@@ -11,29 +11,29 @@ use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Fill};
 
 use super::super::domain::{Draft, FrameSectionKind, ShapeDraft};
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::core::components::{
     Icon, dropdown, icon_button, input, list, list_delete, list_item, modal, scrollable,
     text_button,
 };
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::frame_section::FrameSection;
 
 pub(crate) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    save: impl Fn(Vec<FrameSection>) + 'a,
-) -> Option<Element<'a, ()>> {
-    let state = model.session();
-    let session = state.as_ref()?;
+) -> Option<Element<'a, Message>> {
+    let session = model.session()?;
     let draft = session.selected.map(|index| &session.items[index]);
 
     let items = session.items.iter().enumerate().rev().map(|(index, item)| {
+        let id = item.frame_section_id;
         list_item(
             item.name.clone(),
             session.selected == Some(index),
-            move || model.select(index),
-            Some(list_delete(dark, "Delete section", move || model.delete(index))),
+            move || Message::Select(index),
+            Some(list_delete(dark, "Delete section", move || {
+                Message::Delete(index, id)
+            })),
         )
     });
 
@@ -41,7 +41,7 @@ pub(crate) fn view<'a>(
         row![
             text("Sections").size(typography::SUBTITLE),
             space::horizontal(),
-            icon_button(dark, Icon::Add, "New section", false, || model.add()),
+            icon_button(dark, Icon::Add, "New section", false, || {}).map(|()| Message::Add),
         ]
         .align_y(Alignment::Center),
         list(items, "No sections yet"),
@@ -49,24 +49,24 @@ pub(crate) fn view<'a>(
     .spacing(sizes::INSET)
     .width(sizes::PROPERTIES_PANEL_WIDTH);
 
-    let main: Element<'a, ()> = match draft {
-        Some(draft) => frame_section_workspace(dark, model, session.id, draft, session.error),
-        None => empty_state(session.items.is_empty(), model),
+    let main: Element<'a, Message> = match draft {
+        Some(draft) => frame_section_workspace(dark, model, session.id, draft, session.error.clone()),
+        None => empty_state(session.items.is_empty()),
     };
 
     let editing = draft.is_some_and(|item| item.existing);
-    let actions = text_button("Save").on_press_with(move || model.save(&save));
+    let actions = text_button("Save").on_press(Message::Save);
 
     Some(modal(
         if editing { "Edit section" } else { "Create section" },
         (sizes::SECTION_DIALOG_WIDTH, sizes::SECTION_DIALOG_HEIGHT),
         row![library, main].spacing(sizes::CONTROL_GAP),
         actions,
-        || model.cancel(),
+        || Message::Cancel,
     ))
 }
 
-fn empty_state<'a>(no_frame_sections: bool, model: &'a ViewModel) -> Element<'a, ()> {
+fn empty_state<'a>(no_frame_sections: bool) -> Element<'a, Message> {
     let prompt = if no_frame_sections {
         "No sections created yet."
     } else {
@@ -75,7 +75,7 @@ fn empty_state<'a>(no_frame_sections: bool, model: &'a ViewModel) -> Element<'a,
     container(
         column![
             text(prompt).size(typography::NORMAL).style(colors::muted),
-            text_button("Add section").on_press_with(|| model.add()),
+            text_button("Add section").on_press(Message::Add),
         ]
         .spacing(sizes::FIELD_GAP)
         .align_x(Alignment::Center),
@@ -89,13 +89,11 @@ fn frame_section_workspace<'a>(
     model: &'a ViewModel,
     session_id: u64,
     draft: &Draft,
-    session_error: Option<&'static str>,
-) -> Element<'a, ()> {
-    let kind_controls: Element<'a, ()> = match draft.kind() {
+    session_error: Option<String>,
+) -> Element<'a, Message> {
+    let kind_controls: Element<'a, Message> = match draft.kind() {
         None => column![
-            dropdown(FrameSectionKind::ALL, None, "Select a section type", |kind| {
-                model.set_kind(kind)
-            }),
+            dropdown(FrameSectionKind::ALL, None, "Select a section type", Message::SelectKind),
             text("Section type cannot be changed once set.")
                 .size(typography::SMALL)
                 .style(colors::muted),
@@ -108,7 +106,7 @@ fn frame_section_workspace<'a>(
     let mut form = column![
         column![
             text("Section name").size(typography::NORMAL),
-            input("", draft.name.as_str()).on_input(|value| model.edit_name(value)),
+            input("", draft.name.as_str()).on_input(Message::EditName),
         ],
         column![text("Section type").size(typography::NORMAL), kind_controls]
             .spacing(sizes::NAV_GAP),
@@ -117,16 +115,15 @@ fn frame_section_workspace<'a>(
 
     form = match draft.shape.as_ref() {
         Some(ShapeDraft::Rectangular { width, height }) => {
-            form.push(rectangular::inputs(model, width, height))
+            form.push(rectangular::inputs(width, height))
         }
-        Some(ShapeDraft::Circular { diameter }) => form.push(circular::inputs(model, diameter)),
+        Some(ShapeDraft::Circular { diameter }) => form.push(circular::inputs(diameter)),
         Some(ShapeDraft::TSection {
             flange_width,
             height,
             flange_thickness,
             web_thickness,
         }) => form.push(t_section::inputs(
-            model,
             flange_width,
             height,
             flange_thickness,
@@ -140,7 +137,6 @@ fn frame_section_workspace<'a>(
             bottom_flange_thickness,
             web_thickness,
         }) => form.push(i_section::inputs(
-            model,
             top_flange_width,
             bottom_flange_width,
             height,
@@ -151,14 +147,13 @@ fn frame_section_workspace<'a>(
         Some(ShapeDraft::HollowCircular {
             outer_diameter,
             wall_thickness,
-        }) => form.push(hollow_circular::inputs(model, outer_diameter, wall_thickness)),
+        }) => form.push(hollow_circular::inputs(outer_diameter, wall_thickness)),
         Some(ShapeDraft::HollowRectangular {
             width,
             height,
             flange_thickness,
             web_thickness,
         }) => form.push(hollow_rectangular::inputs(
-            model,
             width,
             height,
             flange_thickness,
@@ -167,7 +162,7 @@ fn frame_section_workspace<'a>(
         None => form,
     };
 
-    if let Some(error) = session_error.or_else(|| draft.eval_error()) {
+    if let Some(error) = session_error.or_else(|| draft.eval_error().map(str::to_owned)) {
         form = form.push(text(error).size(typography::SMALL).style(colors::error));
     }
 
@@ -184,8 +179,9 @@ fn frame_section_workspace<'a>(
         })
     });
     let preview = column![
-        frame_section_drawing::frame_section_drawing(handle, draft.mesh(), draft.is_loading()),
-        properties::properties_block(draft),
+        frame_section_drawing::frame_section_drawing(handle, draft.mesh(), draft.is_loading())
+            .map(|()| Message::Cancel),
+        properties::properties_block(draft).map(|()| Message::Cancel),
     ]
     .spacing(sizes::FIELD_GAP)
     .width(sizes::SECTION_PREVIEW_WIDTH)

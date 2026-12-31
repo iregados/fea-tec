@@ -1,14 +1,14 @@
 use std::ops::Range;
 
-use crate::models::frame_section::{FrameSection, FrameSectionId};
+use crate::models::definitions::frame_section::{FrameSection, FrameSectionId};
 
 pub(super) type TemplateGeometry = (Vec<[f32; 6]>, Vec<(FrameSectionId, Range<u32>)>);
 
-pub(super) fn build_template_vertices(sections: &[FrameSection]) -> TemplateGeometry {
+pub(super) fn build_template_vertices(sections: &crate::models::utils::EntityStore<FrameSectionId, FrameSection>) -> TemplateGeometry {
     let mut vertices: Vec<[f32; 6]> = Vec::new();
     let mut ranges = Vec::new();
 
-    for section in sections {
+    for section in sections.values() {
         let polygon = section.geometry.polygon();
         let mesh = section.geometry.mesh();
         let [c2, c3] = section.geometry.properties().centroid;

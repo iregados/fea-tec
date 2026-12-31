@@ -17,11 +17,11 @@ pub(crate) fn toggle<'a, Message: 'a>(
         .into()
 }
 
-pub(crate) fn tri_toggle<'a>(
+pub(crate) fn tri_toggle<'a, M: Clone + 'a>(
     label: &'a str,
     state: Option<bool>,
-    on_toggle: impl Fn(bool) + 'a,
-) -> Element<'a, ()> {
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
     if let Some(checked) = state {
         return toggle(label, checked, on_toggle);
     }

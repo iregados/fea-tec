@@ -1,9 +1,12 @@
+use super::super::super::domain::summary;
 use std::ops::Range;
-use std::sync::Arc;
+
+use crate::models::load::{LoadCase, LoadCaseId};
+use crate::models::utils::EntityStore;
 
 use super::{
-    Branch, LoadState, Object, Objects, RestraintMap, Row, ViewModel, format_frame_load,
-    format_nodal_load, format_shell_load, reference,
+    Branch, NodeId, Object, Objects, Restraint, Row, ViewModel, format_frame_load,
+    format_node_load, format_shell_load, reference,
 };
 
 pub(super) fn fill(
@@ -11,39 +14,44 @@ pub(super) fn fill(
     visible: Range<usize>,
     model: &ViewModel,
     objects: &Objects<'_>,
-    restraints: &Arc<RestraintMap>,
-    loads: &LoadState,
+    restraints: &EntityStore<NodeId, Restraint>,
+    loads: &EntityStore<LoadCaseId, LoadCase>,
+    revision: u64,
 ) {
     let Objects { nodes, frames, shells } = objects;
     visit(groups, &mut 0, &visible, &|id, rows| match id {
-        Branch::Restraints => model.restraints.entries(restraints, rows)
-            .map(|(&i, r)| {
-                reference(Object::Node(i), format!("Node {} · {}", nodes[i].label, r.summary()))
+        Branch::Restraints => model.restraints.entries(restraints, revision, rows)
+            .map(|(i, r)| {
+                let label = nodes.get(i).map_or("?", |n| n.label.as_str());
+                reference(Object::Node(i), format!("Node {label} · {}", summary(*r)))
             })
             .collect(),
-        Branch::NodalLoads(id) => {
-            let Some(case) = loads.case(*id) else { return Vec::new() };
-            model.nodal_loads.entries(&case.nodal_loads, rows)
-                .map(|(&i, load)| {
-                    let label = format!("Node {} · {}", nodes[i].label, format_nodal_load(*load));
+        Branch::NodeLoads(id) => {
+            let Some(case) = loads.get(*id) else { return Vec::new() };
+            model.node_loads.entries(&case.node_loads, revision, rows)
+                .map(|(i, load)| {
+                    let node_label = nodes.get(i).map_or("?", |n| n.label.as_str());
+                    let label = format!("Node {node_label} · {}", format_node_load(*load));
                     reference(Object::Node(i), label)
                 })
                 .collect()
         }
         Branch::FrameLoads(id) => {
-            let Some(case) = loads.case(*id) else { return Vec::new() };
-            model.frame_loads.entries(&case.frame_loads, rows)
-                .map(|(&i, load)| {
-                    let label = format!("Frame {} · {}", frames[i].label, format_frame_load(*load));
+            let Some(case) = loads.get(*id) else { return Vec::new() };
+            model.frame_loads.entries(&case.frame_loads, revision, rows)
+                .map(|(i, load)| {
+                    let frame_label = frames.get(i).map_or("?", |f| f.label.as_str());
+                    let label = format!("Frame {frame_label} · {}", format_frame_load(*load));
                     reference(Object::Frame(i), label)
                 })
                 .collect()
         }
         Branch::ShellLoads(id) => {
-            let Some(case) = loads.case(*id) else { return Vec::new() };
-            model.shell_loads.entries(&case.shell_loads, rows)
-                .map(|(&i, load)| {
-                    let label = format!("Shell {} · {}", shells[i].label, format_shell_load(*load));
+            let Some(case) = loads.get(*id) else { return Vec::new() };
+            model.shell_loads.entries(&case.shell_loads, revision, rows)
+                .map(|(i, load)| {
+                    let shell_label = shells.get(i).map_or("?", |s| s.label.as_str());
+                    let label = format!("Shell {shell_label} · {}", format_shell_load(*load));
                     reference(Object::Shell(i), label)
                 })
                 .collect()
@@ -65,7 +73,7 @@ fn visit<'a>(
         if row.expanded != Some(true) {
             continue;
         }
-        if let Some(id @ (Branch::Restraints | Branch::NodalLoads(_)
+        if let Some(id @ (Branch::Restraints | Branch::NodeLoads(_)
             | Branch::FrameLoads(_) | Branch::ShellLoads(_))) = &row.id
         {
             let count = row.count.unwrap_or_default();

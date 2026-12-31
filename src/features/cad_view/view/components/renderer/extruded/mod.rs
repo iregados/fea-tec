@@ -1,15 +1,15 @@
 mod frame;
 mod shell;
 
-use std::collections::BTreeMap;
+use crate::models::utils::EntityStore;
 use std::ops::Range;
 
 use iced::wgpu;
 
 use super::{Viewport, instance_buffer, shells::position_bind_group};
-use crate::models::frame_property::FrameProperty;
+use crate::models::{FrameId, assignments::FrameAssignment};
 use crate::models::geometry::{Frame, Node};
-use crate::models::frame_section::{FrameSection, FrameSectionId, FrameSectionShape};
+use crate::models::definitions::frame_section::{FrameSection, FrameSectionId, FrameSectionShape};
 
 const VERTEX_STRIDE: u64 = size_of::<[f32; 6]>() as u64;
 const INSTANCE_STRIDE: u64 = size_of::<[f32; 9]>() as u64;
@@ -17,12 +17,11 @@ const INSTANCE_STRIDE: u64 = size_of::<[f32; 9]>() as u64;
 pub(super) struct FrameExtrudedInput<'a> {
     pub(super) device: &'a wgpu::Device,
     pub(super) queue: &'a wgpu::Queue,
-    pub(super) revision: u64,
     pub(super) model_revision: u64,
-    pub(super) nodes: &'a [Node],
-    pub(super) frames: &'a [Frame],
-    pub(super) properties: &'a BTreeMap<usize, FrameProperty>,
-    pub(super) sections: &'a [FrameSection],
+    pub(super) nodes: &'a crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+    pub(super) frames: &'a crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
+    pub(super) properties: &'a EntityStore<FrameId, FrameAssignment>,
+    pub(super) sections: &'a crate::models::utils::EntityStore<crate::models::definitions::frame_section::FrameSectionId, FrameSection>,
 }
 
 struct DrawGroup {
@@ -36,12 +35,12 @@ pub(super) struct ExtrudedBatch {
     bindings: wgpu::BindGroup,
     template_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
-    revision: u64,
+    revision: (u64, u64),
     prepared_model: Option<u64>,
     frame_count: usize,
     sections_key: Vec<(FrameSectionId, FrameSectionShape)>,
     section_ranges: Vec<(FrameSectionId, Range<u32>)>,
-    assignments_key: Vec<(usize, FrameSectionId)>,
+    assignments_key: Vec<(FrameId, FrameSectionId)>,
     groups: Vec<DrawGroup>,
 }
 
@@ -72,7 +71,7 @@ impl ExtrudedBatch {
             pipeline,
             template_buffer: instance_buffer(device, 256 * VERTEX_STRIDE),
             instance_buffer: instance_buffer(device, 256 * INSTANCE_STRIDE),
-            revision: u64::MAX,
+            revision: (0, 0),
             prepared_model: None,
             frame_count: 0,
             sections_key: Vec::new(),
@@ -96,7 +95,7 @@ impl ExtrudedBatch {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &Viewport,
-        nodes: &[Node],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
     ) {
         self.shells.prepare(device, queue, view, nodes);
     }
@@ -122,11 +121,11 @@ impl ExtrudedBatch {
                 .sections_key
                 .iter()
                 .zip(input.sections.iter())
-                .all(|((id, shape), s)| *id == s.id && *shape == s.geometry.shape());
+                .all(|((id, shape), s)| *id == s.1.id && *shape == s.1.geometry.shape());
 
         if !sections_match {
             self.sections_key.clear();
-            self.sections_key.extend(input.sections.iter().map(|s| (s.id, s.geometry.shape())));
+            self.sections_key.extend(input.sections.iter().map(|s| (s.1.id, s.1.geometry.shape())));
             self.rebuild_templates(input.device, input.queue, input.sections);
         }
 
@@ -134,18 +133,19 @@ impl ExtrudedBatch {
             .assignments_key
             .iter()
             .copied()
-            .eq(input.properties.iter().filter_map(|(&i, p)| p.section.map(|s| (i, s))));
+            .eq(input.properties.iter().filter_map(|(i, p)| p.section.map(|s| (i, s))));
 
+        let revision = (input.nodes.revision(), input.frames.revision());
         if !sections_match
-            || self.revision != input.revision
+            || self.revision != revision
             || self.frame_count != input.frames.len()
             || !assignments_match
         {
-            self.revision = input.revision;
+            self.revision = revision;
             self.frame_count = input.frames.len();
             self.assignments_key.clear();
             self.assignments_key.extend(
-                input.properties.iter().filter_map(|(&i, p)| p.section.map(|s| (i, s))),
+                input.properties.iter().filter_map(|(i, p)| p.section.map(|s| (i, s))),
             );
             self.rebuild_instances(input.device, input.queue, input.nodes, input.frames, input.properties);
         }
@@ -155,7 +155,7 @@ impl ExtrudedBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        sections: &[FrameSection],
+        sections: &crate::models::utils::EntityStore<crate::models::definitions::frame_section::FrameSectionId, FrameSection>,
     ) {
         let (vertices, ranges) = frame::build_template_vertices(sections);
         self.section_ranges = ranges;
@@ -183,9 +183,9 @@ impl ExtrudedBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        nodes: &[Node],
-        frames: &[Frame],
-        properties: &BTreeMap<usize, FrameProperty>,
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
+        properties: &EntityStore<FrameId, FrameAssignment>,
     ) {
         self.groups.clear();
         if self.section_ranges.is_empty() || frames.is_empty() {
@@ -195,12 +195,17 @@ impl ExtrudedBatch {
         let mut instances: Vec<[f32; 9]> = Vec::new();
         for (section_id, vertices) in &self.section_ranges {
             let start_instance = instances.len() as u32;
-            for (index, frame) in frames.iter().enumerate() {
-                if properties.get(&index).and_then(|p| p.section) != Some(*section_id) {
+            for (id, frame) in frames.iter() {
+                if properties.get(id).and_then(|p| p.section)
+                    != Some(*section_id)
+                {
                     continue;
                 }
-                let a = nodes[frame.nodes[0]].position;
-                let b = nodes[frame.nodes[1]].position;
+                let (Some(n0), Some(n1)) = (nodes.get(frame.nodes[0]), nodes.get(frame.nodes[1])) else {
+                    continue;
+                };
+                let a = n0.position;
+                let b = n1.position;
                 let axis2 = frame.local_axes[1];
                 instances.push([
                     a[0] as f32, a[1] as f32, a[2] as f32,

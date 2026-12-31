@@ -1,27 +1,25 @@
 use iced::widget::{column, text};
 use iced::{Element, Fill};
 
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::features::transform::domain::{
-    Operation, Translation, TranslationMethod, selection_summary,
+    Operation, TranslationMethod, selection_summary,
 };
 use crate::core::components::{button_group, component_field, field, input, text_button};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::selection::SelectionModel;
+use crate::models::state::SelectionState;
 
 pub(in crate::features::transform) fn translation_panel<'a>(
     model: &'a ViewModel,
     op: Operation,
-    selection: &SelectionModel,
+    selection: &SelectionState,
     preview: Option<[f64; 3]>,
-    extra_field: Option<Element<'a, ()>>,
-    apply: impl Fn(Translation, [f64; 3]) -> Result<(), &'static str> + 'a,
-) -> Element<'a, ()> {
-    let state = model.form();
-    let form = state.lock_ref();
-    let nodes = selection.nodes.lock_ref().len();
-    let frames = selection.frames.lock_ref().len();
-    let shells = selection.shells.lock_ref().len();
+    extra_field: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let form = model.form();
+    let nodes = selection.nodes.len();
+    let frames = selection.frames.len();
+    let shells = selection.shells.len();
     let has_selection = nodes > 0 || frames > 0 || shells > 0;
     let active_method = if has_selection {
         form.translation_method
@@ -39,7 +37,7 @@ pub(in crate::features::transform) fn translation_panel<'a>(
             button_group(
                 [TranslationMethod::Delta, TranslationMethod::Points],
                 Some(active_method),
-                move |method| model.choose_translation_method(method, has_selection),
+                Message::ChooseTranslationMethod,
             ),
         ),
     ]
@@ -51,7 +49,7 @@ pub(in crate::features::transform) fn translation_panel<'a>(
             axes = axes.push(component_field(
                 label,
                 sizes::AXIS_LABEL_WIDTH,
-                input("0", &form.fields[axis]).on_input(move |value| model.edit(axis, value)),
+                input("0", &form.fields[axis]).on_input(move |value| Message::EditField(axis, value)),
             ));
         }
         body = body.push(field("Displacement", axes));
@@ -63,7 +61,7 @@ pub(in crate::features::transform) fn translation_panel<'a>(
         TranslationMethod::Delta => {
             let mut action = text_button(op.label()).width(Fill);
             if has_selection {
-                action = action.on_press_with(move || model.submit_fields(op, &apply));
+                action = action.on_press(Message::SubmitFields(op));
             }
             body = body.push(action);
         }

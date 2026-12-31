@@ -30,23 +30,23 @@ impl Instances {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &Viewport,
-        nodes: &[Node],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
     ) {
         if self.revision == Some(view.model_revision) {
             return;
         }
-        let shells = view.geometry.shells.lock_ref();
-        let shell_props = view.shell_properties.lock_ref();
-        let shell_sections = view.shell_sections.lock_ref();
+        let shells = &view.state.geometry.shells;
+        let shell_props = &view.state.assignments.shell_assignments;
+        let shell_sections = &view.state.definitions.shell_sections;
         let mut count = 0;
         let mut first = self.cached.len();
         let mut end = 0;
-        for data in shells.iter().enumerate().filter_map(|(i, shell)| {
+        for data in shells.iter().filter_map(|(id, shell)| {
             let thickness_m = shell_props
-                .get(&i)
+                .get(id)
                 .and_then(|p| p.section)
-                .and_then(|id| shell_sections.iter().find(|s| s.id == id))
-                .map(|s| s.thickness_m());
+                .and_then(|id| shell_sections.get(id))
+                .map(|s| s.thickness);
             instance(shell, thickness_m, nodes)
         }) {
             if self.cached.get(count) != Some(&data) {
@@ -84,14 +84,23 @@ impl Instances {
     }
 }
 
-fn instance(shell: &Shell, thickness_m: Option<f64>, nodes: &[Node]) -> Option<Instance> {
+fn instance(
+    shell: &Shell,
+    thickness_m: Option<f64>,
+    nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+) -> Option<Instance> {
     let half = thickness_m? * 0.5;
     // Repeating C collapses the second cap triangle and the C-D side.
     let ids = match shell.nodes {
         ShellNodes::Triangle([a, b, c]) => [a, b, c, c],
         ShellNodes::Quad(ids) => ids,
     };
-    let [a, b, c, d] = ids.map(|i| nodes[i].position);
+    let [a, b, c, d] = [
+        nodes.get(ids[0])?.position,
+        nodes.get(ids[1])?.position,
+        nodes.get(ids[2])?.position,
+        nodes.get(ids[3])?.position,
+    ];
     // The diagonal cross product gives the oriented area normal at the centre.
     let [ux, uy, uz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     let [vx, vy, vz] = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
@@ -104,7 +113,12 @@ fn instance(shell: &Shell, thickness_m: Option<f64>, nodes: &[Node]) -> Option<I
     if !offset.iter().all(|v| v.is_finite()) || offset == [0.0; 3] {
         return None;
     }
-    let [a, b, c, d] = ids.map(|i| i as u32);
+    let [a, b, c, d] = [
+        nodes.dense_index(ids[0])? as u32,
+        nodes.dense_index(ids[1])? as u32,
+        nodes.dense_index(ids[2])? as u32,
+        nodes.dense_index(ids[3])? as u32,
+    ];
     let [x, y, z] = offset.map(f32::to_bits);
     Some([a, b, c, d, 0, 0, x, y, z])
 }

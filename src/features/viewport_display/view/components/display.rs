@@ -2,58 +2,50 @@ use iced::widget::{column, row};
 use iced::{Alignment, Element};
 
 use super::super::super::domain::{FRAMES, GENERAL, NODES, Popover, SHELLS};
-use super::super::ViewModel;
+use super::super::{Message, ViewModel};
 use super::panel::pill_frame;
 use crate::core::components::{Icon, accordion, icon_button, toggle, tool_divider};
 use crate::core::theme::sizes;
-use crate::models::visibility::Visibility;
+use crate::models::viewport::Visibility;
 
 pub(super) fn pill<'a>(
     dark: bool,
-    model: &'a ViewModel,
     v: Visibility,
     open: bool,
     tree_open: bool,
-    toggle_tree: impl Fn() + 'a,
-) -> Element<'a, ()> {
+) -> Element<'a, Message> {
     pill_frame(
         row![
-            icon_button(dark, Icon::ModelTree, "Model Tree", tree_open, toggle_tree),
-            icon_button(dark, Icon::Grid, "Toggle grid", v.grid, move || {
-                model.set_visibility(Visibility { grid: !v.grid, ..v })
-            }),
+            icon_button(dark, Icon::ModelTree, "Model Tree", tree_open, || {})
+                .map(|()| Message::ToggleTree),
+            icon_button(dark, Icon::Grid, "Toggle grid", v.grid, || {})
+                .map(move |()| Message::SetVisibility(Visibility { grid: !v.grid, ..v })),
             icon_button(
                 dark,
                 Icon::Extruded,
                 "Toggle extruded frames and shells",
                 v.extruded,
-                move || {
-                    model.set_visibility(Visibility {
-                        extruded: !v.extruded,
-                        ..v
-                    })
-                },
-            ),
-            tool_divider(sizes::DIVIDER, sizes::ICON),
-            icon_button(
-                dark,
-                Icon::Display,
-                "Display options",
-                open,
-                || model.toggle_popover(Popover::Display),
-            ),
+                || {},
+            )
+            .map(move |()| Message::SetVisibility(Visibility {
+                extruded: !v.extruded,
+                ..v
+            })),
+            tool_divider(sizes::DIVIDER, sizes::ICON).map(|()| Message::Close),
+            icon_button(dark, Icon::Display, "Display options", open, || {})
+                .map(|()| Message::TogglePopover(Popover::Display)),
         ]
         .align_y(Alignment::Center)
         .spacing(sizes::NAV_GAP),
     )
 }
 
-pub(super) fn popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, ()> {
+pub(super) fn popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, Message> {
     let check = |label, checked, next: Visibility| {
-        toggle(label, checked, move |_| model.set_visibility(next))
+        toggle(label, checked, move |_| Message::SetVisibility(next))
     };
     let group = |index, name, body| {
-        accordion(name, !model.collapsed(index), move || model.fold(index), body)
+        accordion(name, !model.collapsed(index), move || Message::Fold(index), body)
     };
     let general = column![
         check("Grid", v.grid, Visibility { grid: !v.grid, ..v }),

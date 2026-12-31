@@ -1,33 +1,43 @@
-use futures_signals::signal::{Mutable, Signal};
-
 use super::super::domain::Session;
-use crate::models::shell_section::{ShellSectionId, ShellSectionLibrary};
+use crate::models::definitions::shell_section::{ShellSection, ShellSectionId};
+use crate::models::utils::EntityStore;
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Add,
+    Delete(usize, ShellSectionId),
+    Select(usize),
+    EditName(String),
+    EditThickness(String),
+    Save,
+    Cancel,
+}
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    session: Mutable<Option<Session>>,
+    session: Option<Session>,
 }
 
 impl ViewModel {
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.session.signal_ref(|_| ())
-    }
-
     pub(crate) fn is_open(&self) -> bool {
-        self.session.lock_ref().is_some()
+        self.session.is_some()
     }
 
-    pub(crate) fn open(&self, sections: &ShellSectionLibrary, edit: Option<ShellSectionId>) {
+    pub(crate) fn open(
+        &mut self,
+        sections: &EntityStore<ShellSectionId, ShellSection>,
+        edit: Option<ShellSectionId>,
+    ) {
         let mut session = Session::new(sections, edit);
         if edit.is_none() {
             session.add();
         }
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
     pub(crate) fn cycle_focus(&self, backwards: bool) -> iced::Task<()> {
         use iced::widget::operation;
-        if self.session.lock_ref().as_ref().is_none_or(|s| s.selected.is_none()) {
+        if self.session.as_ref().is_none_or(|s| s.selected.is_none()) {
             return iced::Task::none();
         }
         let (first, second) = if backwards {
@@ -40,65 +50,71 @@ impl ViewModel {
         })
     }
 
-    pub(crate) fn cancel(&self) {
-        self.session.set(None);
+    pub(crate) fn cancel(&mut self) {
+        self.session = None;
     }
 
-    pub(super) fn session(&self) -> impl std::ops::Deref<Target = Option<Session>> + '_ {
-        self.session.lock_ref()
+    pub(super) fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
-    pub(super) fn add(&self) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn add(&mut self) {
+        if let Some(session) = self.session.as_mut() {
             session.add();
         }
     }
 
-    pub(super) fn delete(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
-            session.delete(index);
+    pub(crate) fn delete(&mut self, index: usize, validation: Result<(), String>) {
+        if let Some(session) = self.session.as_mut() {
+            match validation {
+                Ok(()) => session.delete(index),
+                Err(error) => {
+                    session.selected = Some(index);
+                    session.error = Some(error);
+                }
+            }
         }
     }
 
-    pub(super) fn select(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn select(&mut self, index: usize) {
+        if let Some(session) = self.session.as_mut() {
             session.selected = Some(index);
             session.error = None;
         }
     }
 
-    pub(super) fn edit_name(&self, name: String) {
+    pub(crate) fn edit_name(&mut self, name: String) {
         self.edit(|draft| draft.name = name);
     }
 
-    pub(super) fn edit_thickness(&self, thickness: String) {
+    pub(crate) fn edit_thickness(&mut self, thickness: String) {
         self.edit(|draft| draft.thickness = thickness);
     }
 
-    fn edit(&self, update: impl FnOnce(&mut super::super::domain::Draft)) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    fn edit(&mut self, update: impl FnOnce(&mut super::super::domain::Draft)) {
+        let Some(session) = self.session.as_mut() else { return };
         let Some(index) = session.selected else { return };
         update(&mut session.items[index]);
         session.error = None;
     }
 
-    pub(super) fn save(&self, commit: impl FnOnce(ShellSectionLibrary) -> Result<(), &'static str>) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn save(
+        &mut self,
+        commit: impl FnOnce(EntityStore<ShellSectionId, ShellSection>) -> Result<(), String>,
+    ) {
+        let Some(session) = self.session.as_mut() else { return };
         let sections = match session.shell_sections() {
             Ok(items) => items,
             Err((index, error)) => {
                 session.selected = Some(index);
-                session.error = Some(error);
+                session.error = Some(error.into());
                 return;
             }
         };
-        drop(state);
         match commit(sections) {
             Ok(()) => self.cancel(),
             Err(error) => {
-                if let Some(session) = self.session.lock_mut().as_mut() {
+                if let Some(session) = self.session.as_mut() {
                     session.error = Some(error);
                 }
             }

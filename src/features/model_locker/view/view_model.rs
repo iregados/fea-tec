@@ -1,93 +1,113 @@
 use std::path::PathBuf;
 
-use futures_signals::signal::{Mutable, Signal};
+use iced::Task;
 
-use super::super::{ResultFiles, domain::State};
-use crate::core::notification::Notifications;
+use super::super::{ResultFiles, domain::{Output, State}};
 use crate::models::ProjectSnapshot;
 
 #[derive(Clone)]
+pub(crate) enum Message {
+    Unlock,
+    Restored(Result<Option<Output>, String>),
+    Unlocked(Result<(), (Output, String)>),
+}
+
 pub(crate) struct ViewModel {
-    notifications: Notifications,
     files: ResultFiles,
-    state: Mutable<State>,
+    state: State,
 }
 
 impl ViewModel {
-    pub(crate) fn new(files: ResultFiles, notifications: Notifications) -> Self {
-        Self { files, notifications, state: Default::default() }
-    }
-
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.state.signal_ref(|_| ())
+    pub(crate) fn new(files: ResultFiles) -> Self {
+        Self { files, state: Default::default() }
     }
 
     pub(crate) fn locked(&self) -> bool {
-        !matches!(*self.state.lock_ref(), State::Unlocked)
+        !matches!(self.state, State::Unlocked)
     }
 
     pub(crate) fn busy(&self) -> bool {
-        matches!(*self.state.lock_ref(), State::Checking | State::Removing)
+        matches!(self.state, State::Checking | State::Removing)
     }
 
-    pub(crate) fn allow_edit(&self) -> bool {
+    pub(crate) fn allow_edit(&self) -> Result<(), &'static str> {
         if self.locked() {
-            self.notifications.error("Unlock the model before editing.");
-            return false;
+            return Err("Unlock the model before editing.");
         }
-        true
+        Ok(())
     }
 
-    pub(crate) fn lock(&self, output: PathBuf) {
+    pub(crate) fn lock(&mut self, output: PathBuf) -> Result<(), String> {
         match (self.files.identify)(output) {
-            Ok(file) => self.state.set(State::Locked(file)),
-            Err(error) => self.notifications.error(format!("Could not lock analysis results. {error}")),
-        }
-    }
-
-    pub(crate) fn restore(&self, path: PathBuf, fingerprint: u64, model: &ProjectSnapshot) {
-        let nodes = model.nodes.len();
-        let corners = model.shell_corner_count();
-        let cases: Vec<_> = model.loads.cases.iter().map(|case| case.id).collect();
-        self.state.set(State::Checking);
-        let model = self.clone();
-        let worker = std::thread::Builder::new().spawn(move || {
-            let output = std::panic::catch_unwind(|| {
-                (model.files.current)(&path, fingerprint, nodes, corners, cases)
-            }).unwrap_or_else(|_| {
-                model.notifications.error("Could not read analysis results.");
-                None
-            });
-            model.state.set(output.map_or(State::Unlocked, State::Locked));
-        });
-        if let Err(error) = worker {
-            self.state.set(State::Unlocked);
-            self.notifications.error(format!("Could not check analysis results. {error}"));
-        }
-    }
-
-    pub(super) fn unlock(&self, clear_output: impl FnOnce()) {
-        let output = {
-            let mut state = self.state.lock_mut();
-            let State::Locked(file) = &*state else { return };
-            let output = file.clone();
-            *state = State::Removing;
-            output
-        };
-        clear_output();
-        let worker = self.clone();
-        let worker_output = output.clone();
-        if let Err(error) = std::thread::Builder::new().spawn(move || {
-            match (worker.files.remove)(&worker_output) {
-                Ok(()) => worker.state.set(State::Unlocked),
-                Err(error) => {
-                    worker.state.set(State::Locked(worker_output));
-                    worker.notifications.error(error);
-                }
+            Ok(file) => {
+                self.state = State::Locked(file);
+                Ok(())
             }
-        }) {
-            self.state.set(State::Locked(output));
-            self.notifications.error(format!("Could not unlock model. {error}"));
+            Err(error) => Err(format!("Could not lock analysis results. {error}")),
+        }
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        path: PathBuf,
+        fingerprint: u64,
+        model: &ProjectSnapshot,
+    ) -> Task<Message> {
+        let nodes = model.nodes.len();
+        let corners = crate::core::domain::geometry::shell::corner_count(&model.shells);
+        let cases: Vec<_> = model.loads.ids().collect();
+        self.state = State::Checking;
+        let current = self.files.current;
+        Task::perform(
+            async move {
+                std::panic::catch_unwind(|| current(&path, fingerprint, nodes, corners, cases))
+                    .map_err(|_| "Could not read analysis results.".to_owned())
+            },
+            Message::Restored,
+        )
+    }
+
+    pub(crate) fn unlock(&mut self) -> Task<Message> {
+        let State::Locked(file) = &self.state else {
+            return Task::none();
+        };
+        let output = file.clone();
+        self.state = State::Removing;
+        let remove = self.files.remove;
+        Task::perform(
+            async move {
+                match remove(&output) {
+                    Ok(()) => Ok(()),
+                    Err(error) => Err((output, error)),
+                }
+            },
+            Message::Unlocked,
+        )
+    }
+
+    pub(crate) fn finish_restore(&mut self, result: Result<Option<Output>, String>) -> Result<(), String> {
+        match result {
+            Ok(file) => {
+                self.state = file.map_or(State::Unlocked, State::Locked);
+                Ok(())
+            }
+            Err(error) => {
+                self.state = State::Unlocked;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn finish_unlock(&mut self, result: Result<(), (Output, String)>) -> Result<(), String> {
+        match result {
+            Ok(()) => {
+                self.state = State::Unlocked;
+                Ok(())
+            }
+            Err((file, error)) => {
+                self.state = State::Locked(file);
+                Err(error)
+            }
         }
     }
 }

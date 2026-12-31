@@ -2,7 +2,9 @@ use std::{env, fs, io, path::PathBuf};
 
 use super::domain::Layout;
 use crate::core::theme::sizes;
+use crate::models::state::WindowState;
 
+#[derive(Clone, Copy)]
 pub(crate) struct LayoutStorage {
     pub(super) load: fn() -> io::Result<Layout>,
     pub(super) save: fn(Layout) -> io::Result<()>,
@@ -44,10 +46,14 @@ fn load() -> io::Result<Layout> {
         _ => return Err(invalid()),
     };
     Ok(Layout {
-        size: (width.max(sizes::MIN_WINDOW.0), height.max(sizes::MIN_WINDOW.1)),
-        tree_open,
-        tree_width,
-        properties_width,
+        width: width.max(sizes::MIN_WINDOW.0),
+        state: WindowState {
+            height: height.max(sizes::MIN_WINDOW.1),
+            tree_open,
+            tree_width,
+            properties_width,
+            modal_open: false,
+        },
         maximized,
         position,
     })
@@ -56,13 +62,14 @@ fn load() -> io::Result<Layout> {
 fn save(layout: Layout) -> io::Result<()> {
     let dir = directory()?;
     fs::create_dir_all(&dir)?;
-    let (width, height) = layout.size;
+    let (width, height) = layout.bounds().size;
+    let state = layout.state;
     let position = layout.position.map(|(x, y)| format!(" {x} {y}")).unwrap_or_default();
     fs::write(
         dir.join("window.txt"),
         format!(
             "{width} {height} {} {} {} {}{position}\n",
-            layout.tree_width, layout.tree_open, layout.properties_width, layout.maximized,
+            state.tree_width, state.tree_open, state.properties_width, layout.maximized,
         ),
     )
 }

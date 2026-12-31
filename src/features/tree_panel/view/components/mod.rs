@@ -1,45 +1,28 @@
 mod geometry;
 mod references;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
-use futures_signals::signal::ReadOnlyMutable;
 use iced::widget::{column, container, text};
 use iced::{Element, Fill};
 
-use super::super::domain::{format_frame_load, format_nodal_load, format_shell_load};
-use super::view_model::{Branch, ViewModel};
+use super::super::domain::{format_frame_load, format_node_load, format_shell_load};
+use super::view_model::{Branch, Message, ViewModel};
 use crate::core::DefinitionAction;
 use crate::core::components::{TreeNode, panel, tree, tree_action};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::frame_property::FrameProperty;
-use crate::models::geometry::{Frame, Geometry, Node, Shell};
-use crate::models::shell_property::ShellProperty;
-use crate::models::load::{LoadCase, LoadState};
-use crate::models::material::Material;
-use crate::models::restraint::RestraintMap;
-use crate::models::frame_section::{FrameSection, FrameSectionShape};
-use crate::models::selection::{Object, SelectionModel};
+use crate::models::geometry::{Frame, FrameId, Node, NodeId, Shell, ShellId};
+use crate::models::load::LoadCase;
+use crate::models::assignments::Restraint;
+use crate::models::definitions::frame_section::{FrameSection, FrameSectionShape};
+use crate::models::selection::Object;
+use crate::models::state::{ModelState, WindowState};
+use crate::models::utils::EntityStore;
 
-pub(crate) struct ModelInput {
-    pub(crate) window_height: f32,
-    pub(crate) selection: SelectionModel,
-    pub(crate) restraints: ReadOnlyMutable<Arc<RestraintMap>>,
-    pub(crate) frame_properties: ReadOnlyMutable<BTreeMap<usize, FrameProperty>>,
-    pub(crate) shell_properties: ReadOnlyMutable<BTreeMap<usize, ShellProperty>>,
-    pub(crate) loads: ReadOnlyMutable<LoadState>,
-    pub(crate) materials: ReadOnlyMutable<Vec<Material>>,
-    pub(crate) frame_sections: ReadOnlyMutable<Vec<FrameSection>>,
-    pub(crate) shell_sections: ReadOnlyMutable<crate::models::shell_section::ShellSectionLibrary>,
-}
-
-type Row<'a> = TreeNode<'a, Branch>;
+type Row<'a> = TreeNode<'a, Branch, Message>;
 
 struct Objects<'a> {
-    nodes: &'a [Node],
-    frames: &'a [Frame],
-    shells: &'a [Shell],
+    nodes: &'a EntityStore<NodeId, Node>,
+    frames: &'a EntityStore<FrameId, Frame>,
+    shells: &'a EntityStore<ShellId, Shell>,
 }
 
 fn reference<'a>(object: Object, label: String) -> Row<'a> {
@@ -105,7 +88,7 @@ fn group_with_add<'a>(
     id: Branch,
     name: &str,
     count: usize,
-    on_add: impl Fn() + 'a,
+    on_add: impl Fn() -> Message + 'a,
     build: impl FnOnce() -> Vec<Row<'a>>,
 ) -> Row<'a> {
     let mut row = group(model, id, name, count, build);
@@ -115,27 +98,25 @@ fn group_with_add<'a>(
 
 pub(crate) fn view<'a>(
     model: &'a ViewModel,
-    geometry: &Geometry,
-    data: &ModelInput,
-    select: impl Fn(Object) + 'a,
-    on_define: impl Fn(DefinitionAction) + Copy + 'a,
-) -> Element<'a, ()> {
+    state: &ModelState,
+    window: WindowState,
+) -> Element<'a, Message> {
     let groups = {
-        let nodes = geometry.nodes.lock_ref();
-        let frames = geometry.frames.lock_ref();
-        let shells = geometry.shells.lock_ref();
-        let objects = Objects { nodes: &nodes, frames: &frames, shells: &shells };
-        let restraints = data.restraints.lock_ref();
-        let page = (data.window_height / sizes::TREE_ROW_HEIGHT).ceil() as usize;
+        let nodes = &state.geometry.nodes;
+        let frames = &state.geometry.frames;
+        let shells = &state.geometry.shells;
+        let objects = Objects { nodes, frames, shells };
+        let restraints = &state.assignments.restraints;
+        let page = (window.height / sizes::TREE_ROW_HEIGHT).ceil() as usize;
         let first = model.first_row();
         let buffer = page / 2;
         let visible = first.saturating_sub(buffer)..first + page + buffer;
         let [node_group, frame_group, shell_group] =
-            geometry::groups(model, data, &objects, &restraints, &visible);
-        let materials = data.materials.lock_ref();
-        let sections = data.frame_sections.lock_ref();
-        let shell_sections = data.shell_sections.lock_ref();
-        let loads = data.loads.lock_ref();
+            geometry::groups(model, state, &objects, restraints, &visible);
+        let materials = &state.definitions.materials;
+        let sections = &state.definitions.frame_sections;
+        let shell_sections = &state.definitions.shell_sections;
+        let loads = &state.assignments.loads;
         let mut groups = vec![
             node_group,
             frame_group,
@@ -146,22 +127,22 @@ pub(crate) fn view<'a>(
                 Branch::Materials,
                 "Materials",
                 materials.len(),
-                move || on_define(DefinitionAction::AddMaterial),
+                || Message::OpenDefinition(DefinitionAction::AddMaterial),
                 || {
                     materials
-                        .iter()
-                        .map(|m| {
-                            let id = m.id;
+                        .iter_sorted()
+                        .into_iter()
+                        .map(|(id, m)| {
                             let mut row = branch(model, Branch::Material(id), m.name.clone(), || {
                                 vec![
-                                    detail(format!("E  {} MPa", m.young_mpa)),
+                                    detail(format!("E  {} MPa", m.young)),
                                     detail(format!("ν  {}", m.poisson)),
-                                    detail(format!("G  {:.6} MPa", m.shear_mpa)),
-                                    detail(format!("γ  {} kN/m³", m.gamma_kn_m3)),
+                                    detail(format!("G  {:.6} MPa", m.shear)),
+                                    detail(format!("γ  {} kN/m³", m.gamma)),
                                 ]
                             });
                             row.trailing = Some(tree_action("✎", move || {
-                                on_define(DefinitionAction::EditMaterial(id));
+                                Message::OpenDefinition(DefinitionAction::EditMaterial(id))
                             }));
                             row
                         })
@@ -173,16 +154,16 @@ pub(crate) fn view<'a>(
                 Branch::FrameSections,
                 "Frame sections",
                 sections.len(),
-                move || on_define(DefinitionAction::AddFrameSection),
+                || Message::OpenDefinition(DefinitionAction::AddFrameSection),
                 || {
                     sections
-                        .iter()
-                        .map(|s| {
-                            let id = s.id;
+                        .iter_sorted()
+                        .into_iter()
+                        .map(|(id, s)| {
                             let mut row =
                                 branch(model, Branch::FrameSection(id), s.name.clone(), || frame_section(s));
                             row.trailing = Some(tree_action("✎", move || {
-                                on_define(DefinitionAction::EditFrameSection(id));
+                                Message::OpenDefinition(DefinitionAction::EditFrameSection(id))
                             }));
                             row
                         })
@@ -194,14 +175,13 @@ pub(crate) fn view<'a>(
                 Branch::ShellSections,
                 "Shell sections",
                 shell_sections.len(),
-                move || on_define(DefinitionAction::AddShellSection),
-                || shell_sections.iter().map(|s| {
-                    let id = s.id;
+                || Message::OpenDefinition(DefinitionAction::AddShellSection),
+                || shell_sections.iter_sorted().into_iter().map(|(id, s)| {
                     let mut row = branch(model, Branch::ShellSection(id), s.name.clone(), || {
-                        vec![detail(format!("Thickness  {} m", s.thickness_m()))]
+                        vec![detail(format!("Thickness  {} m", s.thickness))]
                     });
                     row.trailing = Some(tree_action("✎", move || {
-                        on_define(DefinitionAction::EditShellSection(id));
+                        Message::OpenDefinition(DefinitionAction::EditShellSection(id))
                     }));
                     row
                 }).collect(),
@@ -210,19 +190,18 @@ pub(crate) fn view<'a>(
                 model,
                 Branch::Cases,
                 "Load cases",
-                loads.cases.len(),
-                move || on_define(DefinitionAction::AddLoad),
+                loads.len(),
+                || Message::OpenDefinition(DefinitionAction::AddLoad),
                 || {
                     loads
-                        .cases
-                        .iter()
-                        .map(|case| {
-                            let id = case.id;
+                        .iter_sorted()
+                        .into_iter()
+                        .map(|(id, case)| {
                             let mut row = branch(model, Branch::Case(id), case.name.clone(), || {
                                 case_rows(model, case)
                             });
                             row.trailing = Some(tree_action("✎", move || {
-                                on_define(DefinitionAction::EditLoad(id));
+                                Message::OpenDefinition(DefinitionAction::EditLoad(id))
                             }));
                             row
                         })
@@ -230,12 +209,12 @@ pub(crate) fn view<'a>(
                 },
             ),
         ];
-        references::fill(&mut groups, visible, model, &objects, &restraints, &loads);
+        references::fill(&mut groups, visible, model, &objects, restraints, loads, state.revision);
         groups
     };
-    let nodes = data.selection.nodes.lock_ref();
-    let frames = data.selection.frames.lock_ref();
-    let shells = data.selection.shells.lock_ref();
+    let nodes = &state.selection.nodes;
+    let frames = &state.selection.frames;
+    let shells = &state.selection.shells;
     let content = tree(
         groups,
         |id| match id {
@@ -244,13 +223,17 @@ pub(crate) fn view<'a>(
             Branch::Geometry(Object::Shell(i)) => shells.binary_search(i).is_ok(),
             _ => false,
         },
-        move |id| {
-            if let Branch::Geometry(object) | Branch::Reference(object) = id {
-                select(*object);
-            }
+        |id| match id {
+            Branch::Geometry(Object::Node(object))
+            | Branch::Reference(Object::Node(object)) => Message::SelectObject(Object::Node(*object)),
+            Branch::Geometry(Object::Frame(object))
+            | Branch::Reference(Object::Frame(object)) => Message::SelectObject(Object::Frame(*object)),
+            Branch::Geometry(Object::Shell(object))
+            | Branch::Reference(Object::Shell(object)) => Message::SelectObject(Object::Shell(*object)),
+            _ => Message::ToggleBranch(id.clone()),
         },
-        |branch| model.toggle_branch(branch),
-        |row| model.scroll_to(row),
+        Message::ToggleBranch,
+        Message::ScrollTo,
     );
     let header = container(text("Model Tree").size(typography::SUBTITLE).font(typography::PANEL_HEADER))
         .width(Fill)
@@ -263,13 +246,13 @@ pub(crate) fn view<'a>(
 }
 
 fn case_rows<'a>(model: &ViewModel, case: &LoadCase) -> Vec<Row<'a>> {
-    let nodal = Branch::NodalLoads(case.id);
+    let node_loads = Branch::NodeLoads(case.id);
     let frame = Branch::FrameLoads(case.id);
     let shell = Branch::ShellLoads(case.id);
     vec![
         detail(format!("Type  {}", case.kind)),
         detail(format!("Self-weight factor  {}", case.self_weight_factor)),
-        group(model, nodal, "Nodal loads", case.nodal_loads.len(), Vec::new),
+        group(model, node_loads, "Node loads", case.node_loads.len(), Vec::new),
         group(model, frame, "Frame loads", case.frame_loads.len(), Vec::new),
         group(model, shell, "Shell loads", case.shell_loads.len(), Vec::new),
     ]
@@ -277,39 +260,39 @@ fn case_rows<'a>(model: &ViewModel, case: &LoadCase) -> Vec<Row<'a>> {
 
 fn frame_section<'a>(s: &FrameSection) -> Vec<Row<'a>> {
     let shape = match s.geometry.shape() {
-        FrameSectionShape::Rectangular { width_m, height_m } => {
-            format!("Rectangle  {width_m} × {height_m} m")
+        FrameSectionShape::Rectangular { width, height } => {
+            format!("Rectangle  {width} × {height} m")
         }
-        FrameSectionShape::Circular { diameter_m } => format!("Circle  Ø {diameter_m} m"),
+        FrameSectionShape::Circular { diameter } => format!("Circle  Ø {diameter} m"),
         FrameSectionShape::TSection {
-            flange_width_m,
-            height_m,
-            flange_thickness_m,
-            web_thickness_m,
+            flange_width,
+            height,
+            flange_thickness,
+            web_thickness,
         } => {
-            format!("T  {flange_width_m} × {height_m} m (tf {flange_thickness_m}, tw {web_thickness_m})")
+            format!("T  {flange_width} × {height} m (tf {flange_thickness}, tw {web_thickness})")
         }
         FrameSectionShape::ISection {
-            top_flange_width_m,
-            bottom_flange_width_m,
-            height_m,
-            top_flange_thickness_m,
-            bottom_flange_thickness_m,
-            web_thickness_m,
+            top_flange_width,
+            bottom_flange_width,
+            height,
+            top_flange_thickness,
+            bottom_flange_thickness,
+            web_thickness,
         } => {
-            format!("I  {top_flange_width_m}/{bottom_flange_width_m} × {height_m} m (tf {top_flange_thickness_m}/{bottom_flange_thickness_m}, tw {web_thickness_m})")
+            format!("I  {top_flange_width}/{bottom_flange_width} × {height} m (tf {top_flange_thickness}/{bottom_flange_thickness}, tw {web_thickness})")
         }
         FrameSectionShape::HollowCircular {
-            outer_diameter_m,
-            wall_thickness_m,
-        } => format!("Hollow circle  Ø {outer_diameter_m} × {wall_thickness_m} m"),
+            outer_diameter,
+            wall_thickness,
+        } => format!("Hollow circle  Ø {outer_diameter} × {wall_thickness} m"),
         FrameSectionShape::HollowRectangular {
-            width_m,
-            height_m,
-            flange_thickness_m,
-            web_thickness_m,
+            width,
+            height,
+            flange_thickness,
+            web_thickness,
         } => format!(
-            "Hollow rectangle  {width_m} × {height_m} m (tf {flange_thickness_m}, tw {web_thickness_m})"
+            "Hollow rectangle  {width} × {height} m (tf {flange_thickness}, tw {web_thickness})"
         ),
     };
     let p = s.geometry.properties();

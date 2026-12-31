@@ -22,35 +22,38 @@ pub(crate) fn solve_linear(
         elements,
         cases: selected.len(),
     });
-    let cases: Vec<_> = model.loads.cases.iter()
-        .filter(|case| selected.contains(&case.id))
+    let cases: Vec<_> = selected.iter()
+        .filter_map(|&id| model.loads.get(id))
         .collect();
     if cases.is_empty() || cases.len() != selected.len() {
         return Err(Error::InvalidSelection);
     }
     let problem = Problem { model, cases };
-    for (node, item) in model.nodes.iter().enumerate() {
+    for (node, item) in model.nodes.iter() {
         if !valid_node_axes(item.local_axes) {
             return Err(Error::InvalidNode(node));
         }
     }
     let equations = equations::number(model)?;
-    let mut rhs = loads::nodal(&problem)?;
+    let mut rhs = loads::node(&problem)?;
     let mut assembly = Assembly::default();
     // Stream elements so local stiffness and rotation storage stays constant.
-    for (frame, element) in frames(model).enumerate() {
-        report(RunStage::Assembling { completed: frame, total: elements });
+    for (completed, (frame_id, element)) in frames(model).enumerate() {
+        report(RunStage::Assembling { completed, total: elements });
         let element = element?;
         let r = &element.rigidity;
-        frame_loads::distributed(&mut rhs, &problem, frame, element.length, r.weight_kn_m);
+        frame_loads::distributed(&mut rhs, &problem, frame_id, element.length, r.weight_kn_m)?;
         let k = local_matrix::stiffness(r, element.length);
-        assembly.add_frame(&equations, element.frame.nodes, &k, element.principal_axes,
+        let [a, b] = element.frame.nodes;
+        let a_idx = model.nodes.dense_index(a).ok_or(Error::InvalidNode(a))?;
+        let b_idx = model.nodes.dense_index(b).ok_or(Error::InvalidNode(b))?;
+        assembly.add_frame(&equations, [a_idx, b_idx], &k, element.principal_axes,
             [element.start.local_axes, element.end.local_axes])?;
     }
 
-    for i in 0..model.shells.len() {
+    for (i, (shell_id, _)) in model.shells.iter().enumerate() {
         report(RunStage::Assembling { completed: model.frames.len() + i, total: elements });
-        shell::assemble(&problem, i, &equations, &mut assembly, &mut rhs)?;
+        shell::assemble(&problem, shell_id, &equations, &mut assembly, &mut rhs)?;
     }
     report(RunStage::Compressing { free_dofs: equations.count });
     let (k, coupling) = assembly.finish(equations.count)?;

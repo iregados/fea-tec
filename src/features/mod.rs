@@ -4,6 +4,7 @@ pub(crate) mod cad_view;
 pub(crate) mod load;
 pub(crate) mod material;
 pub(crate) mod model_locker;
+pub(crate) mod notification;
 pub(crate) mod output;
 pub(crate) mod project_file;
 pub(crate) mod properties_panel;

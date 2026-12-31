@@ -1,5 +1,11 @@
-use crate::models::{DefinitionIds, next_name};
-use crate::models::shell_section::{ShellSection, ShellSectionId, ShellSectionLibrary};
+use std::collections::HashSet;
+
+use crate::core::domain::definitions::shell_section::next_name;
+use crate::core::domain::form_validate::{shell_section::parse_shell_section, validate_name};
+use crate::core::util::ids::DefinitionIds;
+
+use crate::models::definitions::shell_section::{ShellSection, ShellSectionId};
+use crate::models::utils::EntityStore;
 
 pub(super) struct Draft {
     pub id: ShellSectionId,
@@ -8,35 +14,42 @@ pub(super) struct Draft {
     pub existing: bool,
 }
 
+impl Draft {
+    fn shell_section(&self) -> Result<ShellSection, &'static str> {
+        parse_shell_section(self.id, &self.name, &self.thickness)
+    }
+}
+
 pub(super) struct Session {
     ids: DefinitionIds,
     pub items: Vec<Draft>,
     pub selected: Option<usize>,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
 }
 
 impl Session {
-    pub fn new(sections: &ShellSectionLibrary, edit: Option<ShellSectionId>) -> Self {
-        let items = sections.iter().map(|s| Draft {
+    pub fn new(sections: &EntityStore<ShellSectionId, ShellSection>, edit: Option<ShellSectionId>) -> Self {
+        let sorted = sections.iter_sorted();
+        let items = sorted.iter().map(|(_, s)| Draft {
             id: s.id,
             name: s.name.clone(),
-            thickness: s.thickness_m().to_string(),
+            thickness: s.thickness.to_string(),
             existing: true,
         }).collect();
         Self {
-            ids: DefinitionIds::new(sections.iter().map(|s| s.id.0)),
+            ids: DefinitionIds::new(sorted.iter().map(|(id, _)| id.0)),
             items,
-            selected: edit.and_then(|id| sections.iter().position(|s| s.id == id)),
+            selected: edit.and_then(|id| sorted.iter().position(|(sid, _)| *sid == id)),
             error: None,
         }
     }
 
     pub fn add(&mut self) {
         let Some(id) = self.ids.allocate() else {
-            self.error = Some("No shell section IDs are available.");
+            self.error = Some("No shell section IDs are available.".into());
             return;
         };
-        let name = next_name("Shell", self.items.iter().map(|s| s.name.as_str()));
+        let name = next_name(self.items.iter().map(|s| s.name.as_str()));
         self.selected = Some(self.items.len());
         self.items.push(Draft {
             id: ShellSectionId(id),
@@ -56,17 +69,17 @@ impl Session {
         self.error = None;
     }
 
-    pub fn shell_sections(&self) -> Result<ShellSectionLibrary, (usize, &'static str)> {
-        let mut names = std::collections::HashSet::new();
-        self.items.iter().enumerate().map(|(index, item)| {
-            let thickness = item.thickness.trim().parse()
-                .map_err(|_| (index, "Enter the shell thickness in metres."))?;
-            let section = ShellSection::new(item.id, &item.name, thickness)
-                .map_err(|error| (index, error))?;
-            if !names.insert(section.name.to_ascii_lowercase()) {
+    pub fn shell_sections(
+        &self,
+    ) -> Result<EntityStore<ShellSectionId, ShellSection>, (usize, &'static str)> {
+        let mut names = HashSet::with_capacity(self.items.len());
+        let entries = self.items.iter().enumerate().map(|(index, item)| {
+            let section = item.shell_section().map_err(|error| (index, error))?;
+            if !validate_name(&mut names, &section.name) {
                 return Err((index, "A shell section with this name already exists."));
             }
-            Ok(section.into())
-        }).collect()
+            Ok((section.id, section))
+        }).collect::<Result<Vec<_>, _>>()?;
+        Ok(EntityStore::from_entries(entries))
     }
 }

@@ -1,11 +1,10 @@
-use std::collections::HashMap;
-
+use crate::core::util::is_positive;
 use crate::models::{
     ProjectSnapshot,
-    geometry::{Axes, Frame, Node},
-    load::{CoordSystem, LoadCase},
-    material::Material,
-    frame_section::FrameSection,
+    geometry::{Axes, Frame, FrameId, Node},
+    load::{LoadCoordSystem, LoadCase},
+    definitions::material::Material,
+    definitions::frame_section::FrameSection,
 };
 use super::fem_solver::api::Error;
 
@@ -30,31 +29,34 @@ pub(super) struct Rigidity {
 }
 
 /// Resolve in model order without storing a second copy of the elements.
-pub(super) fn frames(model: &ProjectSnapshot) -> impl Iterator<Item = Result<ResolvedFrame<'_>, Error>> {
-    let materials: HashMap<_, _> = model.materials.iter().map(|m| (m.id, m)).collect();
-    let sections: HashMap<_, _> = model.frame_sections.iter().map(|s| (s.id, s)).collect();
-    model.frames.iter().enumerate().map(move |(index, frame)| {
-        let [a, b] = frame.nodes;
-        let start = model.nodes.get(a).ok_or(Error::InvalidNode(a))?;
-        let end = model.nodes.get(b).ok_or(Error::InvalidNode(b))?;
-        let length = frame_length(start.position, end.position, frame.local_axes)
-            .ok_or(Error::InvalidFrame(index))?;
-        let invalid = Error::InvalidProperties(index);
-        let property = model.frame_properties.get(&index).ok_or(invalid)?;
-        let material = property.material.and_then(|id| materials.get(&id)).ok_or(invalid)?;
-        let section = property.section.and_then(|id| sections.get(&id)).ok_or(invalid)?;
-        let rigidity = rigidity(material, section).ok_or(invalid)?;
-        let principal_angle_rad = section.geometry.properties().principal_angle_rad;
-        let principal_axes = rotate_axes(frame.local_axes, principal_angle_rad);
-        Ok(ResolvedFrame {
-            frame,
-            start,
-            end,
-            length,
-            principal_axes,
-            principal_angle_rad,
-            rigidity,
-        })
+pub(super) fn frames(
+    model: &ProjectSnapshot,
+) -> impl Iterator<Item = (FrameId, Result<ResolvedFrame<'_>, Error>)> {
+    model.frames.iter().map(move |(id, frame)| {
+        let resolved = (|| {
+            let [a, b] = frame.nodes;
+            let start = model.nodes.get(a).ok_or(Error::InvalidNode(a))?;
+            let end = model.nodes.get(b).ok_or(Error::InvalidNode(b))?;
+            let length = frame_length(start.position, end.position, frame.local_axes)
+                .ok_or(Error::InvalidFrame(id))?;
+            let invalid = Error::InvalidProperties(id);
+            let property = model.frame_properties.get(id).ok_or(invalid)?;
+            let material = property.material.and_then(|id| model.materials.get(id)).ok_or(invalid)?;
+            let section = property.section.and_then(|id| model.frame_sections.get(id)).ok_or(invalid)?;
+            let rigidity = rigidity(material, section).ok_or(invalid)?;
+            let principal_angle_rad = section.geometry.properties().principal_angle_rad;
+            let principal_axes = rotate_axes(frame.local_axes, principal_angle_rad);
+            Ok(ResolvedFrame {
+                frame,
+                start,
+                end,
+                length,
+                principal_axes,
+                principal_angle_rad,
+                rigidity,
+            })
+        })();
+        (id, resolved)
     })
 }
 
@@ -70,9 +72,9 @@ fn rotate_axes([axis1, axis2, axis3]: Axes, angle_rad: f64) -> Axes {
 
 fn rigidity(material: &Material, section: &FrameSection) -> Option<Rigidity> {
     let s = section.geometry.properties();
-    let e = material.young_mpa * 1_000.0; // MPa to kN/m²
-    let g = material.shear_mpa * 1_000.0; // MPa to kN/m²
-    if !e.is_finite() || e <= 0.0 || !g.is_finite() || g <= 0.0 || !s.principal_angle_rad.is_finite() {
+    let e = material.young * 1_000.0; // MPa to kN/m²
+    let g = material.shear * 1_000.0; // MPa to kN/m²
+    if !is_positive(e) || !is_positive(g) || !s.principal_angle_rad.is_finite() {
         return None;
     }
     let r = Rigidity {
@@ -82,10 +84,10 @@ fn rigidity(material: &Material, section: &FrameSection) -> Option<Rigidity> {
         ei_3: e * s.principal[1],
         ga_2: g * s.principal_shear_areas[0],
         ga_3: g * s.principal_shear_areas[1],
-        weight_kn_m: material.gamma_kn_m3 * s.area,
+        weight_kn_m: material.gamma * s.area,
     };
     if [r.ea, r.gj, r.ei_2, r.ei_3, r.ga_2, r.ga_3]
-        .iter().any(|&v| !v.is_finite() || v <= 0.0)
+        .iter().any(|&v| !is_positive(v))
         || !r.weight_kn_m.is_finite() || r.weight_kn_m < 0.0
     {
         return None;
@@ -128,18 +130,18 @@ fn valid_transverse_axes([axis1, axis2, axis3]: Axes) -> bool {
 
 pub(super) fn frame_line_load(
     case: &LoadCase,
-    frame: usize,
+    frame: FrameId,
     axes: Axes,
     weight_kn_m: f64,
 ) -> [f64; 3] {
     let [axis1, axis2, axis3] = axes;
     let mut q = [0.0, 0.0, -case.self_weight_factor * weight_kn_m];
-    if let Some(load) = case.frame_loads.get(&frame) {
+    if let Some(load) = case.frame_loads.get(frame) {
         for (i, value) in q.iter_mut().enumerate() {
             *value += match load.coord {
-                CoordSystem::Global => load.get(i),
-                CoordSystem::Local => axis1[i] * load.uniform_kn_m[0] + axis2[i] * load.uniform_kn_m[1]
-                    + axis3[i] * load.uniform_kn_m[2],
+                LoadCoordSystem::Global => load.get(i),
+                LoadCoordSystem::Local => axis1[i] * load.uniform[0] + axis2[i] * load.uniform[1]
+                    + axis3[i] * load.uniform[2],
             };
         }
     }

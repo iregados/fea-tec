@@ -2,18 +2,19 @@ use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Fill};
 
 use super::super::super::super::domain::format_field_value;
-use super::super::super::ViewModel;
+use super::super::super::{Message, ViewModel};
 use crate::core::components::{component_field, input, muted_button};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::geometry::{Node, common_node_angles};
+use crate::models::geometry::{Node, NodeId};
+use crate::models::utils::EntityStore;
 
 pub(super) fn view<'a>(
-    model: &'a ViewModel,
-    nodes: &[usize],
-    geo_nodes: &[Node],
+    _model: &'a ViewModel,
+    nodes: &[NodeId],
+    geo_nodes: &EntityStore<NodeId, Node>,
     edits: &[Option<String>; 3],
-) -> Element<'a, ()> {
-    let base = common_node_angles(nodes, geo_nodes);
+) -> Element<'a, Message> {
+    let base = super::super::super::super::domain::node::angles(nodes, geo_nodes);
     let mut form = column![].spacing(sizes::FIELD_GAP);
     for (axis, label) in ["Rx", "Ry", "Rz"].into_iter().enumerate() {
         let (value, placeholder) = if let Some(edited) = &edits[axis] {
@@ -26,13 +27,13 @@ pub(super) fn view<'a>(
         form = form.push(component_field(
             label,
             sizes::AXIS_LABEL_WIDTH,
-            input(placeholder, &value).on_input(move |v| model.edit_node_angle(axis, v)),
+            input(placeholder, &value).on_input(move |v| Message::EditNodeAngle(axis, v)),
         ));
     }
     column![
         row![
             text("Global rotation [deg]").size(typography::SMALL).style(colors::muted).width(Fill),
-            muted_button("Reset").on_press_with(move || model.reset_node_axes()),
+            muted_button("Reset").on_press(Message::ResetNodeAxes),
         ]
         .spacing(sizes::NAV_GAP)
         .align_y(Alignment::Center),

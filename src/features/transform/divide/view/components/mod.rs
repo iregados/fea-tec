@@ -2,25 +2,32 @@ use iced::widget::{column, text};
 use iced::{Element, Fill};
 
 use super::ViewModel;
-use super::super::{Division, Method, plan::length};
+use super::super::Method;
+use crate::core::domain::transform::divide::length;
 use crate::core::components::{button_group, field, input, text_button};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::geometry::Geometry;
+use crate::models::geometry::FrameId;
+use crate::models::state::GeometryState;
+
+#[derive(Clone)]
+pub(in crate::features::transform) enum Message {
+    ChooseMethod(Method),
+    EditDivision(String),
+    Submit,
+}
 
 pub(in crate::features::transform) fn divide_view<'a>(
     model: &'a ViewModel,
-    geometry: &Geometry,
-    selected: &[usize],
-    apply: impl Fn(Division) -> Result<(), &'static str> + 'a,
-) -> Element<'a, ()> {
-    let state = model.form();
-    let form = state.lock_ref();
+    geometry: &GeometryState,
+    selected: &[FrameId],
+) -> Element<'a, Message> {
+    let form = model.form();
     let mut single_frame: Option<(f64, String)> = None;
     let hint = match selected {
         [] => "Select one or more frames in the view.".to_owned(),
         [i] => {
-            let frames = geometry.frames.lock_ref();
-            let nodes = geometry.nodes.lock_ref();
+            let frames = &geometry.frames;
+            let nodes = &geometry.nodes;
             frames.get(*i).and_then(|frame| {
                 let a = nodes.get(frame.nodes[0])?;
                 let b = nodes.get(frame.nodes[1])?;
@@ -33,8 +40,8 @@ pub(in crate::features::transform) fn divide_view<'a>(
             }).unwrap_or_else(|| "Select an existing frame.".to_owned())
         }
         ids => {
-            let frames = geometry.frames.lock_ref();
-            let nodes = geometry.nodes.lock_ref();
+            let frames = &geometry.frames;
+            let nodes = &geometry.nodes;
             let (mut min_len, mut max_len) = (f64::INFINITY, 0.0_f64);
             for &i in ids {
                 if let Some(frame) = frames.get(i)
@@ -75,10 +82,10 @@ pub(in crate::features::transform) fn divide_view<'a>(
             button_group(
                 [Method::Parts, Method::Percent, Method::Distance],
                 Some(form.method),
-                |method| model.choose_method(method),
+                Message::ChooseMethod,
             ),
         ),
-        field(label, input(&placeholder, &form.division).on_input(|value| model.edit_division(value))),
+        field(label, input(&placeholder, &form.division).on_input(Message::EditDivision)),
     ].spacing(sizes::FIELD_GAP);
     if form.error.is_none()
         && let Some(summary) = form.method.preview_summary(
@@ -91,7 +98,7 @@ pub(in crate::features::transform) fn divide_view<'a>(
     }
     let mut action = text_button("Divide").width(Fill);
     if !selected.is_empty() {
-        action = action.on_press_with(move || model.divide(&apply));
+        action = action.on_press(Message::Submit);
     }
     body = body
         .push(

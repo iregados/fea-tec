@@ -3,4 +3,4 @@ mod domain;
 mod view;
 
 pub(crate) use domain::{Dialog, FileAction, Mode, ViewAction};
-pub(crate) use view::{ViewModel, view};
+pub(crate) use view::{Message, ViewModel, view};

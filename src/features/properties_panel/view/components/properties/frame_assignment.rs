@@ -1,34 +1,36 @@
 use iced::widget::column;
 use iced::Element;
 
-use super::PropertiesSnapshot;
-use super::super::super::super::domain::{
-    SelectionValue, common_frame_material, common_frame_section,
-};
-use super::super::super::{DefinitionAction, ViewModel};
+use super::ModelState;
+use super::super::super::super::domain::{SelectionValue, frame};
+use super::super::super::{Message, ViewModel};
+use crate::core::DefinitionAction;
 use super::super::super::view_model::{Edits, NamedOption};
 use crate::core::components::{field, input};
 use crate::core::theme::sizes;
-use crate::models::geometry::Frame;
+use crate::models::geometry::{Frame, FrameId};
+use crate::models::utils::EntityStore;
 
 pub(super) fn view<'a>(
     dark: bool,
-    model: &'a ViewModel,
-    geo_frames: &[Frame],
-    data: &PropertiesSnapshot,
+    _model: &'a ViewModel,
+    geo_frames: &EntityStore<FrameId, Frame>,
+    data: &ModelState,
     edits: &Edits,
-    on_define: impl Fn(DefinitionAction) + Copy + 'a,
-) -> Element<'a, ()> {
-    let nodes = data.selected_nodes.as_slice();
-    let frames = data.selected_frames.as_slice();
+) -> Element<'a, Message> {
+    let nodes = &data.selection.nodes[..];
+    let frames = &data.selection.frames[..];
+    let properties = &data.assignments.frame_assignments;
     let mut assign_form = column![].spacing(sizes::FIELD_GAP);
-    if let ([], [i], []) = (nodes, frames, data.selected_shells.as_slice()) {
-        let label = &geo_frames[*i].label;
+    if let ([], [i], []) = (nodes, frames, data.selection.shells.as_slice())
+        && let Some(frame) = geo_frames.get(*i)
+    {
+        let label = &frame.label;
         assign_form = assign_form.push(
             field(
                 "Label",
                 input("Label", edits.label.as_deref().unwrap_or(label))
-                    .on_input(move |value| model.edit_label(value)),
+                    .on_input(Message::EditLabel),
             ),
         );
     }
@@ -37,27 +39,27 @@ pub(super) fn view<'a>(
             PropertyRowSpec {
                 dark,
                 label: "Material",
-                common: common_frame_material(frames, &data.frame_properties),
-                items: &data.materials,
+                common: frame::material(frames, properties),
+                items: &super::super::materials(data),
                 edit: edits.frame_material,
                 empty_hint: "No materials",
                 placeholder_default: "Select material",
             },
-            |id| model.edit_frame_material(id),
-            move || on_define(DefinitionAction::AddMaterial),
+            Message::EditFrameMaterial,
+            || Message::OpenDefinition(DefinitionAction::AddMaterial),
         ))
         .push(frame_property_row(
             PropertyRowSpec {
                 dark,
                 label: "Section",
-                common: common_frame_section(frames, &data.frame_properties),
-                items: &data.frame_sections,
+                common: frame::section(frames, properties),
+                items: &super::super::frame_sections(data),
                 edit: edits.frame_section,
                 empty_hint: "No sections",
                 placeholder_default: "Select section",
             },
-            |id| model.edit_frame_section(id),
-            move || on_define(DefinitionAction::AddFrameSection),
+            Message::EditFrameSection,
+            || Message::OpenDefinition(DefinitionAction::AddFrameSection),
         ));
     assign_form.into()
 }
@@ -74,9 +76,9 @@ struct PropertyRowSpec<'a, Id> {
 
 fn frame_property_row<'a, Id: Copy + PartialEq + 'a>(
     spec: PropertyRowSpec<'_, Id>,
-    on_select: impl Fn(Id) + 'a,
-    on_add: impl Fn() + 'a,
-) -> Element<'a, ()> {
+    on_select: impl Fn(Id) -> Message + 'a,
+    on_add: impl Fn() -> Message + 'a,
+) -> Element<'a, Message> {
     let PropertyRowSpec {
         dark,
         label,

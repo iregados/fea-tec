@@ -5,10 +5,10 @@ use super::scrollable;
 
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn list<'a>(
-    items: impl IntoIterator<Item = Element<'a, ()>>,
+pub(crate) fn list<'a, M: 'a>(
+    items: impl IntoIterator<Item = Element<'a, M>>,
     empty_label: &'a str,
-) -> Element<'a, ()> {
+) -> Element<'a, M> {
     let mut items = items.into_iter().peekable();
     let content = if items.peek().is_none() {
         column![text(empty_label).size(typography::SMALL).style(colors::muted)].padding(sizes::INSET)
@@ -29,11 +29,11 @@ pub(crate) fn list<'a>(
         .into()
 }
 
-pub(crate) fn list_delete<'a>(
+pub(crate) fn list_delete<'a, M: Clone + 'static>(
     dark: bool,
     hint: &'static str,
-    delete: impl Fn() + 'a,
-) -> Element<'a, ()> {
+    delete: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
     tooltip(
         button(super::icon(dark, super::Icon::Trash))
             .padding(sizes::ICON_PADDING)
@@ -47,12 +47,12 @@ pub(crate) fn list_delete<'a>(
     .into()
 }
 
-pub(crate) fn list_item<'a>(
+pub(crate) fn list_item<'a, M: Clone + 'a>(
     label: String,
     selected: bool,
-    on_select: impl Fn() + 'a,
-    action: Option<Element<'a, ()>>,
-) -> Element<'a, ()> {
+    on_select: impl Fn() -> M + 'a,
+    action: Option<Element<'a, M>>,
+) -> Element<'a, M> {
     let label = container(text(label).size(typography::NORMAL).wrapping(text::Wrapping::None))
         .padding(sizes::BUTTON_PADDING)
         .width(Fill)

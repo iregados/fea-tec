@@ -1,25 +1,16 @@
 mod creation;
 mod properties;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
-use futures_signals::signal::ReadOnlyMutable;
 use iced::widget::{column, container};
 use iced::{Element, Fill};
 
 use super::view_model::NamedOption;
-use super::{DefinitionAction, PropertyPatch, ViewModel};
+use super::{Message, ViewModel};
 use crate::core::components::{panel, scrollable};
 use crate::core::theme::sizes;
-use crate::models::frame_property::FrameProperty;
-use crate::models::geometry::Geometry;
-use crate::models::load::LoadState;
-use crate::models::material::Material;
-use crate::models::restraint::RestraintMap;
-use crate::models::frame_section::FrameSection;
-use crate::models::selection::SelectionModel;
-use crate::models::shell_property::ShellProperty;
+use crate::models::definitions::frame_section::FrameSectionId;
+use crate::models::definitions::material::MaterialId;
+use crate::models::state::ModelState;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Creation {
@@ -28,93 +19,66 @@ pub(crate) enum Creation {
     Shell,
 }
 
-pub(crate) struct PropertiesInput {
-    pub(crate) selection: SelectionModel,
-    pub(crate) restraints: ReadOnlyMutable<Arc<RestraintMap>>,
-    pub(crate) frame_properties: ReadOnlyMutable<BTreeMap<usize, FrameProperty>>,
-    pub(crate) shell_properties: ReadOnlyMutable<BTreeMap<usize, ShellProperty>>,
-    pub(crate) loads: ReadOnlyMutable<LoadState>,
-    pub(crate) materials: ReadOnlyMutable<Vec<Material>>,
-    pub(crate) frame_sections: ReadOnlyMutable<Vec<FrameSection>>,
-    pub(crate) shell_sections: ReadOnlyMutable<crate::models::shell_section::ShellSectionLibrary>,
+fn materials(data: &ModelState) -> Vec<NamedOption<MaterialId>> {
+    data.definitions.materials.iter_sorted().into_iter()
+        .map(|(id, m)| NamedOption { id, name: m.name.clone() })
+        .collect()
 }
 
-impl PropertiesInput {
-    fn snapshot(&self) -> properties::PropertiesSnapshot {
-        properties::PropertiesSnapshot {
-            selected_nodes: self.selection.nodes.get_cloned(),
-            selected_frames: self.selection.frames.get_cloned(),
-            selected_shells: self.selection.shells.get_cloned(),
-            shell_sections: self.shell_sections.clone(),
-            restraints: self.restraints.get_cloned(),
-            frame_properties: self.frame_properties.get_cloned(),
-            shell_properties: self.shell_properties.get_cloned(),
-            loads: self.loads.get_cloned(),
-            materials: self
-                .materials
-                .lock_ref()
-                .iter()
-                .map(|m| NamedOption { id: m.id, name: m.name.clone() })
-                .collect(),
-            frame_sections: self
-                .frame_sections
-                .lock_ref()
-                .iter()
-                .map(|s| NamedOption { id: s.id, name: s.name.clone() })
-                .collect(),
-        }
-    }
+fn frame_sections(data: &ModelState) -> Vec<NamedOption<FrameSectionId>> {
+    data.definitions.frame_sections.iter_sorted().into_iter()
+        .map(|(id, s)| NamedOption { id, name: s.name.clone() })
+        .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The shell supplies independent tool inputs and typed callbacks to this stateless view"
-)]
-pub(crate) fn view<'a>(
+pub(crate) fn view<'a, M: 'a>(
     dark: bool,
     model: &'a ViewModel,
-    geometry: Geometry,
     creation: Option<Creation>,
-    tool_form: Option<Element<'a, ()>>,
-    data: PropertiesInput,
-    on_property: impl Fn(PropertyPatch) -> Result<(), &'static str> + 'a,
-    on_define: impl Fn(DefinitionAction) + Copy + 'a,
-    edit: impl Fn(usize, String) + Copy + 'a,
-    add: impl Fn(Result<[f64; 3], &'static str>) + 'a,
-) -> Element<'a, ()> {
-    let signal = &data.selection.draft;
-    let content: Element<'a, ()> = if let Some(Creation::Node) = creation {
-        form(creation::node(model, signal.clone(), edit, add))
+    tool_form: Option<Element<'a, M>>,
+    data: ModelState,
+    map_msg: impl Fn(Message) -> M + Copy + 'a,
+) -> Element<'a, M> {
+    let cursor = data.viewport.cursor;
+    let content: Element<'a, M> = if let Some(Creation::Node) = creation {
+        form(creation::node(model, &data.creation.node, cursor.and_then(|p| p.world)).map(map_msg))
     } else if let Some(element) = creation {
-        let materials: Vec<_> = data
-            .materials
-            .lock_ref()
-            .iter()
-            .map(|m| NamedOption { id: m.id, name: m.name.clone() })
-            .collect();
+        let materials = materials(&data);
         if matches!(element, Creation::Shell) {
-            form(creation::shell(
-                dark, model, &geometry, signal, &materials, &data.shell_sections.lock_ref(), on_define,
-            ))
+            form(
+                creation::shell(
+                    dark,
+                    model,
+                    &data.geometry.nodes,
+                    &data.creation.shell,
+                    &materials,
+                    &data.definitions.shell_sections,
+                )
+                .map(map_msg),
+            )
         } else {
-            let sections: Vec<_> = data
-                .frame_sections
-                .lock_ref()
-                .iter()
-                .map(|s| NamedOption { id: s.id, name: s.name.clone() })
-                .collect();
-            form(creation::frame(dark, model, &geometry, signal, &materials, &sections, on_define))
+            let sections = frame_sections(&data);
+            form(
+                creation::frame(
+                    dark,
+                    model,
+                    &data.geometry.nodes,
+                    &data.creation.frame,
+                    cursor.and_then(|p| p.node),
+                    (&materials, &sections),
+                )
+                .map(map_msg),
+            )
         }
     } else if let Some(content) = tool_form {
         form(content)
     } else {
-        let snapshot = data.snapshot();
-        properties::view(dark, model, &geometry, &snapshot, on_property, on_define)
+        properties::view(dark, model, &data).map(map_msg)
     };
     panel(content).height(Fill).width(Fill).into()
 }
 
-fn form(content: Element<'_, ()>) -> Element<'_, ()> {
+fn form<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     container(scrollable(container(content).padding(sizes::INSET)).height(Fill))
         .padding(sizes::SIDEBAR_PADDING)
         .height(Fill)
@@ -125,8 +89,8 @@ fn form(content: Element<'_, ()>) -> Element<'_, ()> {
 fn coordinate_fields<'a>(
     fields: [Option<&str>; 3],
     preview: Option<[f64; 3]>,
-    edit: impl Fn(usize, String) + Copy + 'a,
-) -> iced::widget::Column<'a, ()> {
+    edit: impl Fn(usize, String) -> Message + Copy + 'a,
+) -> iced::widget::Column<'a, Message> {
     use crate::core::components::{component_field, input};
 
     let mut form = column![].spacing(sizes::FIELD_GAP);
@@ -143,15 +107,15 @@ fn coordinate_fields<'a>(
     form
 }
 
-fn definition_field<'a, Id: Copy + PartialEq + 'a>(
+fn definition_field<'a, Id: Copy + PartialEq + 'a, M: Clone + 'a>(
     dark: bool,
     label: &'static str,
     items: &[NamedOption<Id>],
     selected: Option<Id>,
     placeholder: &'static str,
-    on_select: impl Fn(Id) + 'a,
-    on_add: impl Fn() + 'a,
-) -> Element<'a, ()> {
+    on_select: impl Fn(Id) -> M + 'a,
+    on_add: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
     use crate::core::components::{dropdown, input};
     let control = if items.is_empty() {
         input(placeholder, "").into()
@@ -162,19 +126,19 @@ fn definition_field<'a, Id: Copy + PartialEq + 'a>(
     definition_row(dark, label, control, "Create new", on_add)
 }
 
-fn definition_row<'a>(
+fn definition_row<'a, M: Clone + 'a>(
     dark: bool,
     label: &'static str,
-    control: Element<'a, ()>,
+    control: Element<'a, M>,
     tooltip: &'static str,
-    on_add: impl Fn() + 'a,
-) -> Element<'a, ()> {
+    on_add: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
     use crate::core::components::{Icon, field, icon_button};
     use iced::widget::row;
 
     field(
         label,
-        row![control, icon_button(dark, Icon::Add, tooltip, false, on_add)]
+        row![control, icon_button(dark, Icon::Add, tooltip, false, || {}).map(move |()| on_add())]
             .spacing(sizes::NAV_GAP)
             .align_y(iced::Alignment::Center),
     )

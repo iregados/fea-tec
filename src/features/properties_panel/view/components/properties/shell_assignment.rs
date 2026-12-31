@@ -1,62 +1,64 @@
+use crate::core::domain::geometry::shell::corner_ids;
 use iced::Element;
 use iced::widget::column;
 
-use super::super::super::super::domain::{
-    SelectionValue, common_property, common_shell_material, common_shell_section,
-};
+use super::super::super::super::domain::{SelectionValue, shell};
 use super::super::super::view_model::{NamedOption, PropertiesDraft};
 use super::super::definition_field;
-use super::{DefinitionAction, PropertiesSnapshot, ViewModel};
+use super::{Message, ModelState, ViewModel};
+use crate::core::DefinitionAction;
 use crate::core::components::{accordion, field, input};
 use crate::core::theme::sizes;
-use crate::models::geometry::Geometry;
+use crate::models::state::GeometryState;
 
 pub(super) fn view<'a>(
     dark: bool,
-    model: &'a ViewModel,
-    geometry: &Geometry,
-    data: &PropertiesSnapshot,
+    _model: &'a ViewModel,
+    geometry: &GeometryState,
+    data: &ModelState,
     draft: &PropertiesDraft,
-    on_define: impl Fn(DefinitionAction) + Copy + 'a,
-) -> Element<'a, ()> {
-    let ids = data.selected_shells.as_slice();
-    let shells = geometry.shells.lock_ref();
+) -> Element<'a, Message> {
+    let ids = &data.selection.shells[..];
+    let properties = &data.assignments.shell_assignments;
+    let shells = &geometry.shells;
     let edits = &draft.edits;
     let mut body = column![].spacing(sizes::FIELD_GAP);
-    if let &[i] = ids {
-        let shell = &shells[i];
-        let nodes = geometry.nodes.lock_ref();
-        let corners = shell.nodes.indices().iter()
-            .map(|&id| nodes[id].label.as_str()).collect::<Vec<_>>().join(" → ");
+    if let &[i] = ids
+        && let Some(shell) = shells.get(i)
+    {
+        let nodes = &geometry.nodes;
+        let corners = corner_ids(&shell.nodes).iter()
+            .filter_map(|&id| nodes.get(id).map(|n| n.label.as_str()))
+            .collect::<Vec<_>>().join(" → ");
         let mut label = input("Label", edits.label.as_deref().unwrap_or(&shell.label));
-        if data.selected_nodes.is_empty() && data.selected_frames.is_empty() {
-            label = label.on_input(move |value| model.edit_label(value));
+        if data.selection.nodes.is_empty() && data.selection.frames.is_empty() {
+            label = label.on_input(Message::EditLabel);
         }
         body = body.push(accordion(
             "Geometry",
             !draft.shell_geometry_collapsed,
-            move || model.toggle_shell_geometry(),
+            || Message::ToggleShellGeometry,
             column![field("Label", label), field("Shell corners", input("—", &corners))]
                 .spacing(sizes::FIELD_GAP),
         ));
     }
 
     let mut materials = vec![NamedOption { id: None, name: "None".into() }];
-    materials.extend(data.materials.iter().map(|m| NamedOption {
-        id: Some(m.id), name: m.name.clone(),
+    materials.extend(super::super::materials(data).into_iter().map(|m| NamedOption {
+        id: Some(m.id), name: m.name,
     }));
-    let material = edits.shell_material.or_else(|| match common_shell_material(ids, &data.shell_properties) {
+    let material = edits.shell_material.or_else(|| match shell::material(ids, properties) {
         SelectionValue::None => Some(None),
         SelectionValue::Same(id) => Some(Some(id)),
         SelectionValue::Mixed => None,
     });
-    let sections = data.shell_sections.lock_ref();
+    let sections = &data.definitions.shell_sections;
     let mut choices = vec![NamedOption { id: None, name: "None".into() }];
-    choices.extend(sections.iter().map(|s| NamedOption {
-        id: Some(s.id), name: s.name.clone(),
+    choices.extend(sections.iter_sorted().into_iter().map(|(id, s)| NamedOption {
+        id: Some(id), name: s.name.clone(),
     }));
     let section = edits.shell_section.or_else(|| {
-        match common_shell_section(ids, &data.shell_properties) {
+        match shell::section(ids, properties) {
             SelectionValue::None => Some(None),
             SelectionValue::Same(id) => Some(Some(id)),
             SelectionValue::Mixed => None,
@@ -64,13 +66,10 @@ pub(super) fn view<'a>(
     });
     let (value, hint) = match section {
         Some(Some(id)) => (
-            sections.iter().find(|s| s.id == id).map(|s| s.thickness_m().to_string()), "—",
+            sections.get(id).map(|s| s.thickness.to_string()), "—",
         ),
         Some(None) => (None, "—"),
-        None => match common_property(ids, |i| {
-            let id = data.shell_properties.get(&i)?.section?;
-            sections.iter().find(|s| s.id == id).map(|s| s.thickness_m())
-        }) {
+        None => match shell::thickness(ids, properties, sections) {
             SelectionValue::Same(m) => (Some(m.to_string()), "—"),
             SelectionValue::Mixed => (None, "Mixed"),
             SelectionValue::None => (None, "—"),
@@ -80,20 +79,20 @@ pub(super) fn view<'a>(
     let assignments = column![
         definition_field(
             dark, "Material", &materials, material, "Mixed",
-            move |id| model.edit_shell_material(id),
-            move || on_define(DefinitionAction::AddMaterial),
+            Message::EditShellMaterial,
+            || Message::OpenDefinition(DefinitionAction::AddMaterial),
         ),
         definition_field(
             dark, "Shell section", &choices, section, "Mixed",
-            move |id| model.edit_shell_section(id),
-            move || on_define(DefinitionAction::AddShellSection),
+            Message::EditShellSection,
+            || Message::OpenDefinition(DefinitionAction::AddShellSection),
         ),
         field("Thickness [m]", thickness),
     ].spacing(sizes::FIELD_GAP);
     body.push(accordion(
         "Assignments",
         !draft.shell_assignment_collapsed,
-        move || model.toggle_shell_assignment(),
+        || Message::ToggleShellAssignment,
         assignments,
     )).into()
 }

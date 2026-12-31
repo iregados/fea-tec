@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use crate::core::domain::definitions::frame_section::polygon;
+use crate::core::domain::form_validate::frame_section::{parse_frame_section, parse_frame_section_name};
 use crate::eng::section::{Polygon, SectionError, SectionMesh, SectionProperties};
-use crate::models::frame_section::{EvaluatedFrameSection, FrameSection, FrameSectionId, FrameSectionShape};
+use crate::models::definitions::frame_section::{EvaluatedFrameSection, FrameSection, FrameSectionId, FrameSectionShape};
 
 use super::{FrameSectionKind, ShapeDraft};
 
@@ -19,7 +21,8 @@ pub(in crate::features::frame_section) enum EvalState {
     },
 }
 
-pub(in crate::features::frame_section) struct EvalJob {
+#[derive(Clone)]
+pub(crate) struct EvalJob {
     pub session_id: u64,
     pub draft_id: u64,
     pub seq: u64,
@@ -61,7 +64,7 @@ impl Draft {
             id,
             frame_section_id: item.id,
             name: item.name,
-            shape: Some(ShapeDraft::from_shape(item.geometry.shape())),
+            shape: Some(item.geometry.shape().into()),
             existing: true,
             eval_seq: 0,
             eval: EvalState::Ready(item.geometry),
@@ -69,14 +72,14 @@ impl Draft {
     }
 
     pub fn kind(&self) -> Option<FrameSectionKind> {
-        self.shape.as_ref().map(ShapeDraft::kind)
+        self.shape.as_ref().map(FrameSectionKind::from_input)
     }
 
     pub fn set_kind(&mut self, kind: FrameSectionKind) -> bool {
         if self.shape.is_some() {
             return false;
         }
-        self.shape = Some(ShapeDraft::new(kind));
+        self.shape = Some(kind.empty_input());
         true
     }
 
@@ -84,7 +87,7 @@ impl Draft {
         let Some(shape) = &self.shape else {
             return Err("Select a section type.");
         };
-        shape.parse()
+        parse_frame_section(shape)
     }
 
     pub fn prepare_evaluation(&mut self, session_id: u64) -> Option<EvalJob> {
@@ -96,7 +99,7 @@ impl Draft {
         if matches!(&self.eval, EvalState::Ready(frame_section) if frame_section.shape() == shape) {
             return None;
         }
-        self.eval = EvalState::Loading { polygon: shape.polygon() };
+        self.eval = EvalState::Loading { polygon: polygon(shape) };
         Some(EvalJob {
             session_id,
             draft_id: self.id,
@@ -113,7 +116,7 @@ impl Draft {
         self.eval = match result {
             Ok(frame_section) => EvalState::Ready(frame_section),
             Err(error) => EvalState::Failed {
-                polygon: shape.polygon(),
+                polygon: polygon(shape),
                 error: frame_section_error_message(error),
             },
         };
@@ -163,10 +166,7 @@ impl Draft {
     }
 
     pub(super) fn frame_section(&self) -> Result<FrameSection, &'static str> {
-        let name = self.name.trim().to_owned();
-        if name.is_empty() {
-            return Err("Enter a section name.");
-        }
+        let name = parse_frame_section_name(&self.name)?;
         let shape = self.parse_shape()?;
         match &self.eval {
             EvalState::Ready(frame_section) if frame_section.shape() == shape => Ok(FrameSection {

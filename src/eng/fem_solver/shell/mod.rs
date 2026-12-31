@@ -4,7 +4,7 @@ pub(crate) mod mitc4p;
 mod rotation;
 mod system;
 
-pub(super) use system::{assemble, recover};
+pub(super) use system::{assemble, corner_ids, recover};
 
 /// Mindlin-Reissner isotropic transverse shear correction factor κ = 5/6.
 pub(super) const SHEAR_CORRECTION: f64 = 5.0 / 6.0;

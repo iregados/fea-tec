@@ -1,27 +1,38 @@
 use iced::Element;
 use iced::widget::row;
 
-use super::{Mode, ViewAction, ViewModel};
+use super::{Message, Mode, ViewAction, ViewModel};
 use crate::core::components::{Icon, icon_button};
 use crate::core::theme::sizes;
 
-pub(super) fn view<'a>(
-    dark: bool,
-    model: &'a ViewModel,
-    on_view: impl Fn(ViewAction) + Copy + 'a,
-) -> Element<'a, ()> {
-    let selected = model.mode().get();
+pub(super) fn view<'a>(dark: bool, model: &'a ViewModel) -> Element<'a, Message> {
+    let selected = model.mode();
+    let nav = |icon, tip, action| {
+        icon_button(dark, icon, tip, false, || {}).map(move |()| Message::View(action))
+    };
     row![
-        icon_button(dark, Icon::Orbit, "Orbit by left drag • Shift + middle drag anytime",
-            selected == Some(Mode::Orbit), || model.toggle(Mode::Orbit)),
-        icon_button(dark, Icon::Pan, "Pan by left drag • Middle drag anytime",
-            selected == Some(Mode::Pan), || model.toggle(Mode::Pan)),
-        icon_button(dark, Icon::ZoomOut, "Zoom out • Scroll down", false, move || on_view(ViewAction::Zoom(-1.0))),
-        icon_button(dark, Icon::ZoomIn, "Zoom in • Scroll up", false, move || on_view(ViewAction::Zoom(1.0))),
-        icon_button(dark, Icon::Reset, "Reset view and fit model", false, move || on_view(ViewAction::Reset)),
-        icon_button(dark, Icon::Xy, "XY plane • Top", false, move || on_view(ViewAction::Xy)),
-        icon_button(dark, Icon::Xz, "XZ plane • Front", false, move || on_view(ViewAction::Xz)),
-        icon_button(dark, Icon::Yz, "YZ plane • Right", false, move || on_view(ViewAction::Yz)),
+        icon_button(
+            dark,
+            Icon::Orbit,
+            "Orbit by left drag • Shift + middle drag anytime",
+            selected == Some(Mode::Orbit),
+            || {},
+        )
+        .map(|()| Message::ToggleMode(Mode::Orbit)),
+        icon_button(
+            dark,
+            Icon::Pan,
+            "Pan by left drag • Middle drag anytime",
+            selected == Some(Mode::Pan),
+            || {},
+        )
+        .map(|()| Message::ToggleMode(Mode::Pan)),
+        nav(Icon::ZoomOut, "Zoom out • Scroll down", ViewAction::Zoom(-1.0)),
+        nav(Icon::ZoomIn, "Zoom in • Scroll up", ViewAction::Zoom(1.0)),
+        nav(Icon::Reset, "Reset view and fit model", ViewAction::Reset),
+        nav(Icon::Xy, "XY plane • Top", ViewAction::Xy),
+        nav(Icon::Xz, "XZ plane • Front", ViewAction::Xz),
+        nav(Icon::Yz, "YZ plane • Right", ViewAction::Yz),
     ]
     .spacing(sizes::NAV_GAP)
     .into()

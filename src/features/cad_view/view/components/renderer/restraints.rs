@@ -1,10 +1,9 @@
-use std::sync::{Arc, Weak};
-
 use iced::wgpu;
 
 use super::instance_buffer;
-use crate::models::geometry::Node;
-use crate::models::restraint::RestraintMap;
+use crate::models::assignments::Restraint;
+use crate::models::geometry::{Node, NodeId};
+use crate::models::utils::EntityStore;
 
 // Three world coordinates followed by the six fixed DOF bits.
 type Instance = [u8; 16];
@@ -15,7 +14,7 @@ pub(super) struct RestraintBatch {
     bindings: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     revision: u64,
-    uploaded: Weak<RestraintMap>,
+    prepared_model: Option<u64>,
     instances: Vec<Instance>,
 }
 
@@ -36,7 +35,7 @@ impl RestraintBatch {
             bindings,
             buffer: instance_buffer(device, 256 * STRIDE),
             revision: 0,
-            uploaded: Weak::new(),
+            prepared_model: None,
             instances: Vec::new(),
         }
     }
@@ -45,12 +44,12 @@ impl RestraintBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        restraints: &Arc<RestraintMap>,
-        nodes: &[Node],
-        revision: u64,
+        restraints: &EntityStore<NodeId, Restraint>,
+        nodes: &EntityStore<NodeId, Node>,
+        model_revision: u64,
     ) {
-        // Arc::make_mut invalidates this weak reference on edits and reindexing.
-        if self.revision == revision && self.uploaded.as_ptr() == Arc::as_ptr(restraints) {
+        let revision = nodes.revision();
+        if self.revision == revision && self.prepared_model == Some(model_revision) {
             return;
         }
         let count = restraints.len();
@@ -62,9 +61,12 @@ impl RestraintBatch {
         self.instances.reserve(count - self.instances.len());
         let mut first = count;
         let mut end = 0;
-        for (index, (&node, restraint)) in restraints.iter().enumerate() {
+        for (index, (node, restraint)) in restraints.iter().enumerate() {
+            let Some(node_data) = nodes.get(node) else {
+                continue;
+            };
             let mask = (0..6).fold(0u32, |bits, i| bits | (u32::from(restraint.get(i)) << i));
-            let [x, y, z] = nodes[node].position.map(|v| (v as f32).to_bits());
+            let [x, y, z] = node_data.position.map(|v| (v as f32).to_bits());
             let bytes = [x, y, z, mask].map(u32::to_ne_bytes);
             if self.instances.get(index).is_some_and(|old| old == bytes.as_flattened()) {
                 continue;
@@ -84,7 +86,7 @@ impl RestraintBatch {
             );
         }
         self.revision = revision;
-        self.uploaded = Arc::downgrade(restraints);
+        self.prepared_model = Some(model_revision);
     }
 
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {

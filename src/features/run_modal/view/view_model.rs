@@ -2,15 +2,28 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use futures_signals::signal::{Mutable, Signal};
+use iced::Task;
 
 use super::super::Launch;
+use crate::core::domain::analysis::validade;
 use crate::eng::RunStage;
-use crate::models::{ProjectSnapshot, load::{LoadCase, LoadCaseId}};
+use crate::models::{ProjectSnapshot, load::{LoadCase, LoadCaseId}, utils::EntityStore};
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Toggle(LoadCaseId, bool),
+    Run,
+    Close,
+    Stage(RunStage),
+    Finished {
+        start: Instant,
+        result: Result<Option<PathBuf>, String>,
+    },
+}
 
 pub(crate) struct ViewModel {
     launch: Launch,
-    session: Mutable<Option<Session>>,
+    session: Option<Session>,
 }
 
 pub(super) struct Session {
@@ -28,72 +41,59 @@ pub(super) enum Status {
     },
 }
 
-pub(crate) struct Completion {
-    pub(crate) start: Instant,
-    pub(crate) end: Instant,
-    pub(crate) error: Option<String>,
-    pub(crate) cases: Vec<String>,
-}
-
 impl ViewModel {
     pub(crate) fn new(launch: Launch) -> Self {
         Self { launch, session: Default::default() }
     }
 
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.session.signal_ref(|_| ())
-    }
-
     pub(crate) fn is_open(&self) -> bool {
-        self.session.lock_ref().is_some()
+        self.session.is_some()
     }
 
-    pub(crate) fn open(&self, cases: &[LoadCase]) {
+    pub(crate) fn open(&mut self, cases: &EntityStore<LoadCaseId, LoadCase>) {
         if self.started().is_some() {
             return;
         }
-        self.session.set(Some(Session {
-            selected: cases.iter().map(|case| case.id).collect(),
+        self.session = Some(Session {
+            selected: cases.ids().collect(),
             status: Status::Ready,
-        }));
+        });
     }
 
-    pub(crate) fn close(&self) {
-        let mut state = self.session.lock_mut();
-        if !matches!(state.as_ref().map(|s| &s.status), Some(Status::Running(_))) {
-            *state = None;
+    pub(crate) fn close(&mut self) {
+        if !matches!(self.session.as_ref().map(|s| &s.status), Some(Status::Running(_))) {
+            self.session = None;
         }
     }
 
     pub(crate) fn started(&self) -> Option<Instant> {
-        match self.session.lock_ref().as_ref()?.status {
+        match self.session.as_ref()?.status {
             Status::Running(start) => Some(start),
             _ => None,
         }
     }
 
-    pub(crate) fn completion(&self, cases: &[LoadCase]) -> Option<Completion> {
-        let state = self.session.lock_ref();
-        let session = state.as_ref()?;
+    pub(crate) fn completion(
+        &self,
+        cases: &EntityStore<LoadCaseId, LoadCase>,
+    ) -> Option<(Instant, Instant, Vec<String>, Option<String>)> {
+        let session = self.session.as_ref()?;
         let Status::Finished { start, end, error } = &session.status else { return None };
-        Some(Completion {
-            start: *start,
-            end: *end,
-            error: error.clone(),
-            cases: cases.iter()
-                .filter(|case| session.selected.contains(&case.id))
-                .map(|case| case.name.clone())
-                .collect(),
-        })
+        let names = cases
+            .iter_sorted()
+            .into_iter()
+            .filter(|(id, _)| session.selected.contains(id))
+            .map(|(_, case)| case.name.clone())
+            .collect();
+        Some((*start, *end, names, error.clone()))
     }
 
-    pub(super) fn session(&self) -> impl std::ops::Deref<Target = Option<Session>> + '_ {
-        self.session.lock_ref()
+    pub(super) fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
-    pub(super) fn toggle(&self, id: LoadCaseId, enabled: bool) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn toggle(&mut self, id: LoadCaseId, enabled: bool) {
+        let Some(session) = self.session.as_mut() else { return };
         if !matches!(session.status, Status::Ready) {
             return;
         }
@@ -104,56 +104,63 @@ impl ViewModel {
         }
     }
 
-    pub(crate) fn run<F: FnMut(RunStage) + Send + 'static>(
-        &self,
-        snapshot: impl FnOnce() -> ProjectSnapshot,
+    pub(crate) fn run(
+        &mut self,
+        model: ProjectSnapshot,
         prepare: impl FnOnce(&ProjectSnapshot) -> Result<Option<(PathBuf, Vec<u8>)>, String>
             + Send + 'static,
-        on_start: impl FnOnce() -> F,
-        on_success: impl FnOnce(PathBuf) + Send + 'static,
-    ) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    ) -> Task<Message> {
+        let Some(session) = self.session.as_mut() else { return Task::none() };
         if session.selected.is_empty() || !matches!(session.status, Status::Ready) {
-            return;
+            return Task::none();
         }
         let selected = session.selected.clone();
         let start = Instant::now();
         session.status = Status::Running(start);
-        drop(state);
-        let model = snapshot();
-        let mut report = on_start();
         let launch = self.launch;
-        let target = self.session.clone();
-        let worker = std::thread::Builder::new().spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::super::domain::validate_shell_assignments(&model)?;
-                let Some((path, expected)) = prepare(&model)? else {
-                    return Ok(None);
-                };
-                drop(model);
-                launch(&path, selected, expected, &mut report).map(Some)
-            })).unwrap_or_else(|_| Err("Analysis stopped unexpectedly.".into()));
-            let status = match result {
-                Ok(None) => Status::Ready,
-                Ok(Some(path)) => {
-                    on_success(path);
-                    Status::Finished { start, end: Instant::now(), error: None }
-                }
-                Err(message) => Status::Finished { start, end: Instant::now(), error: Some(message) },
-            };
-            if let Some(session) = target.lock_mut().as_mut() {
-                session.status = status;
+        Task::stream(iced::stream::channel(32, move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::Builder::new().spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    validade::assignments(&model)?;
+                    let Some((path, expected)) = prepare(&model)? else {
+                        return Ok(None);
+                    };
+                    drop(model);
+                    launch(&path, selected, expected, &mut |stage| {
+                        let _ = tx.send(Message::Stage(stage));
+                    })
+                    .map(Some)
+                }))
+                .unwrap_or_else(|_| Err("Analysis stopped unexpectedly.".into()));
+                let _ = tx.send(Message::Finished { start, result });
+            });
+            if let Err(error) = worker {
+                let _ = output.try_send(Message::Finished {
+                    start,
+                    result: Err(format!("Could not start analysis. {error}")),
+                });
+                return;
             }
-        });
-        if let Err(error) = worker
-            && let Some(session) = self.session.lock_mut().as_mut()
-        {
-            session.status = Status::Finished {
-                start,
-                end: Instant::now(),
-                error: Some(format!("Could not start analysis. {error}")),
-            };
+            for msg in rx {
+                let _ = output.try_send(msg);
+            }
+        }))
+    }
+
+    pub(crate) fn finish(&mut self, start: Instant, result: Result<Option<PathBuf>, String>) -> Option<PathBuf> {
+        let mut locked_path = None;
+        let status = match result {
+            Ok(None) => Status::Ready,
+            Ok(Some(path)) => {
+                locked_path = Some(path);
+                Status::Finished { start, end: Instant::now(), error: None }
+            }
+            Err(message) => Status::Finished { start, end: Instant::now(), error: Some(message) },
+        };
+        if let Some(session) = self.session.as_mut() {
+            session.status = status;
         }
+        locked_path
     }
 }

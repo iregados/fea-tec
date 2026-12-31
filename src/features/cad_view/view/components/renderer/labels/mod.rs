@@ -9,7 +9,7 @@ use iced::wgpu;
 
 use super::{Viewport, instance_buffer};
 use crate::core::theme::{sizes, typography};
-use crate::models::{load::LoadCaseId, visibility::Visibility};
+use crate::models::{load::LoadCaseId, viewport::Visibility};
 
 #[derive(PartialEq)]
 struct Key {
@@ -66,7 +66,7 @@ impl Batch {
         let key = Key {
             revision: view.model_revision,
             visibility: v,
-            case: view.displayed_case.get(),
+            case: view.displayed_case,
             scale,
         };
         if self.key.as_ref() == Some(&key) {

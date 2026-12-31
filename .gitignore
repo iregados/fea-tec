@@ -1,3 +1,4 @@
+.gitignore
 /target/
 roadmap.md
 AGENTS.md

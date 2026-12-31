@@ -1,14 +1,15 @@
+use crate::core::domain::geometry::shell::corner_ids;
 use iced::wgpu;
 
 use super::instance_buffer;
-use crate::models::geometry::{Compaction, Frame, Node, Shell};
+use crate::models::geometry::{Frame, Node, Shell};
 
 // Origin (vec3f), local 1 (vec3f), local 2 (vec3f). Axis 3 is cross(1, 2) in the shader.
 const STRIDE: u64 = size_of::<[f32; 9]>() as u64;
 
 struct AxesBuffer {
     buffer: wgpu::Buffer,
-    revision: u64,
+    revision: (u64, u64),
     count: u32,
 }
 
@@ -16,28 +17,21 @@ impl AxesBuffer {
     fn new(device: &wgpu::Device) -> Self {
         Self {
             buffer: instance_buffer(device, 256 * STRIDE),
-            revision: 0,
+            revision: (0, 0),
             count: 0,
         }
     }
 
-    fn prepare<T>(
+    fn prepare<Id: crate::models::utils::EntityId, T>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        revision: u64,
-        first_deleted: Option<usize>,
-        items: &[T],
+        revision: (u64, u64),
+        items: &crate::models::utils::EntityStore<Id, T>,
         encode: impl Fn(&T) -> ([f32; 3], [f32; 3], [f32; 3]),
     ) {
         if revision != self.revision {
-            if revision == self.revision + 1 {
-                if let Some(first) = first_deleted {
-                    self.count = self.count.min(first as u32);
-                }
-            } else {
-                self.count = 0;
-            }
+            self.count = 0;
             self.revision = revision;
         }
 
@@ -55,7 +49,7 @@ impl AxesBuffer {
                 return;
             };
             let (instances, _) = bytes.as_chunks_mut::<{ STRIDE as usize }>();
-            for (dst, item) in instances.iter_mut().zip(&items[first as usize..]) {
+            for (dst, item) in instances.iter_mut().zip(items.values().skip(first as usize)) {
                 let (origin, x, y) = encode(item);
                 let data = [origin[0], origin[1], origin[2], x[0], x[1], x[2], y[0], y[1], y[2]];
                 dst.copy_from_slice(data.map(f32::to_ne_bytes).as_flattened());
@@ -112,10 +106,9 @@ impl LocalAxesBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        change: Compaction,
-        nodes: &[Node],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
     ) {
-        self.nodes.prepare(device, queue, change.revision, change.first_node, nodes, |node| {
+        self.nodes.prepare(device, queue, (nodes.revision(), 0), nodes, |node| {
             (
                 node.position.map(|v| v as f32),
                 node.local_axes[0].map(|v| v as f32),
@@ -128,13 +121,12 @@ impl LocalAxesBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        change: Compaction,
-        nodes: &[Node],
-        frames: &[Frame],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
     ) {
-        self.frames.prepare(device, queue, change.revision, change.first_frame, frames, |frame| {
-            let a = nodes[frame.nodes[0]].position;
-            let b = nodes[frame.nodes[1]].position;
+        self.frames.prepare(device, queue, (nodes.revision(), frames.revision()), frames, |frame| {
+            let a = nodes.get(frame.nodes[0]).map_or([0.0; 3], |n| n.position);
+            let b = nodes.get(frame.nodes[1]).map_or([0.0; 3], |n| n.position);
             let mid: [f32; 3] = std::array::from_fn(|i| ((a[i] + b[i]) * 0.5) as f32);
             (
                 mid,
@@ -148,14 +140,16 @@ impl LocalAxesBatch {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        change: Compaction,
-        nodes: &[Node],
-        shells: &[Shell],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        shells: &crate::models::utils::EntityStore<crate::models::geometry::ShellId, Shell>,
     ) {
-        self.shells.prepare(device, queue, change.revision, change.first_shell, shells, |shell| {
-            let ids = shell.nodes.indices();
+        self.shells.prepare(device, queue, (nodes.revision(), shells.revision()), shells, |shell| {
+            let ids = corner_ids(&shell.nodes);
             let center = std::array::from_fn(|i| {
-                (ids.iter().map(|&j| nodes[j].position[i]).sum::<f64>() / ids.len() as f64) as f32
+                (ids.iter()
+                    .filter_map(|&j| nodes.get(j).map(|n| n.position[i]))
+                    .sum::<f64>()
+                    / ids.len() as f64) as f32
             });
             (center, shell.local_axes[0].map(|v| v as f32), shell.local_axes[1].map(|v| v as f32))
         });

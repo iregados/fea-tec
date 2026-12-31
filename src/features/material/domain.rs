@@ -1,15 +1,21 @@
-use crate::models::material::{Material, MaterialId};
+use std::collections::HashSet;
+
+use crate::core::util::ids::DefinitionIds;
+use crate::core::domain::definitions::material::next_name;
+use crate::core::domain::form_validate::material::{parse_material, validated_shear};
+use crate::core::domain::form_validate::validate_name;
+use crate::models::definitions::material::{Material, MaterialId};
 
 pub(super) struct Session {
-    ids: crate::models::DefinitionIds,
+    ids: DefinitionIds,
     pub items: Vec<Draft>,
     pub selected: Option<usize>,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
 }
 
 impl Session {
     pub fn new(items: Vec<Material>) -> Self {
-        let ids = crate::models::DefinitionIds::new(items.iter().map(|item| item.id.0));
+        let ids = DefinitionIds::new(items.iter().map(|item| item.id.0));
         let drafts: Vec<Draft> = items.into_iter().map(Draft::from_material).collect();
         let selected = drafts.len().checked_sub(1);
         Self {
@@ -22,25 +28,22 @@ impl Session {
 
     pub fn add(&mut self) {
         let Some(id) = self.ids.allocate() else {
-            self.error = Some("No material IDs are available.");
+            self.error = Some("No material IDs are available.".into());
             return;
         };
         let index = self.items.len();
-        let name = crate::models::next_name(
-            "Material",
-            self.items.iter().map(|item| item.name.as_str()),
-        );
+        let name = next_name(self.items.iter().map(|item| item.name.as_str()));
         self.items.push(Draft::new(MaterialId(id), name));
         self.selected = Some(index);
         self.error = None;
     }
 
     pub fn materials(&self) -> Result<Vec<Material>, (usize, &'static str)> {
-        let mut names = std::collections::HashSet::new();
+        let mut names = HashSet::with_capacity(self.items.len());
         let mut materials = Vec::with_capacity(self.items.len());
         for (index, draft) in self.items.iter().enumerate() {
             let material = draft.material().map_err(|error| (index, error))?;
-            if !names.insert(material.name.to_ascii_lowercase()) {
+            if !validate_name(&mut names, &material.name) {
                 return Err((index, "A material with this name already exists."));
             }
             materials.push(material);
@@ -62,7 +65,7 @@ impl Session {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Field {
+pub(crate) enum Field {
     Name,
     Gamma,
     Young,
@@ -95,8 +98,8 @@ impl Draft {
             id: item.id,
             existing: true,
             name: item.name,
-            gamma: item.gamma_kn_m3.to_string(),
-            young: item.young_mpa.to_string(),
+            gamma: item.gamma.to_string(),
+            young: item.young.to_string(),
             poisson: item.poisson.to_string(),
         }
     }
@@ -110,43 +113,13 @@ impl Draft {
         }
     }
 
-    pub fn shear_mpa(&self) -> Option<f64> {
+    pub fn shear(&self) -> Option<f64> {
         let young = self.young.trim().parse::<f64>().ok()?;
         let poisson = self.poisson.trim().parse::<f64>().ok()?;
-        Material::isotropic_shear_mpa(young, poisson)
+        validated_shear(young, poisson).ok()
     }
 
     fn material(&self) -> Result<Material, &'static str> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return Err("Enter a material name.");
-        }
-        if [&self.gamma, &self.young, &self.poisson]
-            .iter()
-            .any(|field| field.trim().is_empty())
-        {
-            return Err("Fill in all material properties.");
-        }
-        let number = |field: &str| field.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-        let gamma_kn_m3 = number(&self.gamma)
-            .filter(|v| *v > 0.0)
-            .ok_or("Unit weight must be positive.")?;
-        let young_mpa = number(&self.young)
-            .filter(|v| *v > 0.0)
-            .ok_or("Young’s modulus must be positive.")?;
-        // Stable isotropic linear elasticity requires positive bulk and shear moduli.
-        let poisson = number(&self.poisson)
-            .filter(|v| *v > -1.0 && *v < 0.5)
-            .ok_or("Poisson’s ratio must be greater than -1 and less than 0.5.")?;
-        let shear_mpa = Material::isotropic_shear_mpa(young_mpa, poisson)
-            .ok_or("Shear modulus could not be evaluated.")?;
-        Ok(Material {
-            id: self.id,
-            name: name.to_owned(),
-            young_mpa,
-            shear_mpa,
-            poisson,
-            gamma_kn_m3,
-        })
+        parse_material(self.id, &self.name, &self.gamma, &self.young, &self.poisson)
     }
 }

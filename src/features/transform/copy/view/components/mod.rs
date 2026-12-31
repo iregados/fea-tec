@@ -1,20 +1,19 @@
 use iced::Element;
 
 use crate::core::components::{field, input};
-use crate::features::transform::{Operation, Translation, ViewModel};
+use crate::features::transform::{Message, Operation, ViewModel};
 use crate::features::transform::shared::view::translation_panel;
-use crate::models::selection::SelectionModel;
+use crate::models::state::SelectionState;
 
 pub(in crate::features::transform) fn view<'a>(
     model: &'a ViewModel,
-    selection: &SelectionModel,
+    selection: &SelectionState,
     preview: Option<[f64; 3]>,
-    apply: impl Fn(Translation, [f64; 3]) -> Result<(), &'static str> + 'a,
-) -> Element<'a, ()> {
-    let state = model.form();
+) -> Element<'a, Message> {
+    let form = model.form();
     let count = field(
         "Number of copies",
-        input("1", &state.lock_ref().count).on_input(|value| model.count(value)),
+        input("1", &form.count).on_input(Message::EditCount),
     );
-    translation_panel(model, Operation::Copy, selection, preview, Some(count), apply)
+    translation_panel(model, Operation::Copy, selection, preview, Some(count))
 }

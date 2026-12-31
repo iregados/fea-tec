@@ -3,12 +3,12 @@ use iced::{Element, Fill, border};
 
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn dropdown<'a, T: ToString + Clone + PartialEq + 'a>(
+pub(crate) fn dropdown<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 'a>(
     options: impl std::borrow::Borrow<[T]> + 'a,
     selected: Option<T>,
     placeholder: &'a str,
-    on_select: impl Fn(T) + 'a,
-) -> Element<'a, ()> {
+    on_select: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     pick_list(options, selected, on_select)
         .placeholder(placeholder)
         .width(Fill)

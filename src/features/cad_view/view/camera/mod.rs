@@ -1,9 +1,11 @@
+use crate::core::domain::geometry::shell::corner_ids;
+use crate::core::domain::selection::{crosses_frame, crosses_shell};
 mod fit;
 mod navigation;
 
 pub(crate) use navigation::Drag;
-use super::super::domain::crosses_frame;
 use crate::core::theme::sizes;
+use crate::core::util::is_positive;
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
@@ -32,26 +34,24 @@ impl Camera {
     pub(super) fn pick(
         self,
         screen: [f32; 2],
-        nodes: &[crate::models::geometry::Node],
-        frames: &[crate::models::geometry::Frame],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, crate::models::geometry::Node>,
+        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, crate::models::geometry::Frame>,
         projected: &mut Vec<[f64; 2]>,
-        visible: crate::models::visibility::Visibility,
-        shells: &[crate::models::geometry::Shell],
-    ) -> crate::models::geometry::Pick {
-        use crate::models::geometry::Pick;
+        visible: crate::models::viewport::Visibility,
+        shells: &crate::models::utils::EntityStore<crate::models::geometry::ShellId, crate::models::geometry::Shell>,
+    ) -> crate::models::viewport::ViewportCursor {
+        use crate::models::viewport::ViewportCursor;
 
         let project = self.projector();
         let [x, y] = screen.map(f64::from);
-        let frames = if visible.frames { frames } else { &[] };
-        let shells = if visible.shells { shells } else { &[] };
-        let cache_points = !frames.is_empty() || !shells.is_empty();
+        let cache_points = (visible.frames && !frames.is_empty()) || (visible.shells && !shells.is_empty());
         let mut best = visible.nodes.then_some(f64::from(sizes::NODE_SNAP_RADIUS).powi(2));
         let mut snap = None;
         projected.clear();
         if cache_points {
             projected.reserve(nodes.len());
         }
-        for (index, node) in nodes.iter().enumerate() {
+        for (id, node) in nodes.iter() {
             let [u, v] = project(node.position);
             if cache_points {
                 projected.push([u, v]);
@@ -60,10 +60,10 @@ impl Camera {
             // The last drawn node wins ties at coincident projections.
             if best.is_some_and(|limit| distance <= limit) {
                 best = Some(distance);
-                snap = Some(Pick {
+                snap = Some(ViewportCursor {
                     screen: [u as f32, v as f32],
                     world: Some(node.position),
-                    node: Some(index),
+                    node: Some(id),
                     frame: None,
                     shell: None,
                 });
@@ -73,17 +73,35 @@ impl Camera {
             return node;
         }
         // Only check frame hover after ruling out a node snap.
-        let cursor = crate::models::selection::SelectionBox { start: screen, end: screen };
-        let frame = frames.iter().rposition(|frame| {
-            let [i, j] = frame.nodes;
-            crosses_frame(cursor, projected[i], projected[j], sizes::FRAME_HOVER_RADIUS.into())
-        });
-        let shell = if frame.is_none() {
-            shells.iter().rposition(|s| cursor.crosses_shell(s.nodes, projected))
+        let cursor = crate::models::state::SelectionBox { start: screen, end: screen };
+        let frame = if visible.frames {
+            frames
+                .iter()
+                .filter(|(_, frame)| {
+                    let [i, j] = frame.nodes;
+                    let (Some(i), Some(j)) = (nodes.dense_index(i), nodes.dense_index(j)) else {
+                        return false;
+                    };
+                    crosses_frame(cursor, projected[i], projected[j], sizes::FRAME_HOVER_RADIUS.into())
+                })
+                .map(|(id, _)| id)
+                .last()
         } else {
             None
         };
-        Pick {
+        let shell = if frame.is_none() && visible.shells {
+            shells
+                .iter()
+                .filter(|(_, s)| {
+                    corner_ids(&s.nodes).iter().all(|&id| nodes.dense_index(id).is_some())
+                        && crosses_shell(cursor, s.nodes, |id| projected[nodes.dense_index(id).unwrap()])
+                })
+                .map(|(id, _)| id)
+                .last()
+        } else {
+            None
+        };
+        ViewportCursor {
             screen,
             world: self.on_xy_plane([x, y]),
             node: None,
@@ -150,7 +168,7 @@ impl Camera {
     }
 
     fn zoom(&mut self, anchor: [f64; 2], factor: f64) {
-        if !factor.is_finite() || factor <= 0.0 || !anchor.iter().all(|v| v.is_finite()) {
+        if !is_positive(factor) || !anchor.iter().all(|v| v.is_finite()) {
             return;
         }
         let previous = self.pixels_per_unit;

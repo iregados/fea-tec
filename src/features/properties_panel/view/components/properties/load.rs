@@ -2,17 +2,18 @@ use iced::widget::{column, text};
 use iced::Element;
 
 use super::super::super::super::domain::{LoadSummary, format_field_value};
-use super::super::super::ViewModel;
+use super::super::super::{Message, ViewModel};
 use super::super::super::view_model::NamedOption;
 use crate::core::components::{component_field, dropdown, field, input, tab_selector};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::load::{CoordSystem, DEAD_ID, LoadCase, LoadCaseId, LoadState};
+use crate::models::load::{LoadCoordSystem, DEAD_ID, LoadCase, LoadCaseId};
+use crate::models::utils::EntityStore;
 
-pub(super) fn case_options(loads: &LoadState) -> Vec<NamedOption<LoadCaseId>> {
+pub(super) fn case_options(loads: &EntityStore<LoadCaseId, LoadCase>) -> Vec<NamedOption<LoadCaseId>> {
     loads
-        .cases
-        .iter()
-        .map(|c| NamedOption { id: c.id, name: c.name.clone() })
+        .iter_sorted()
+        .into_iter()
+        .map(|(id, c)| NamedOption { id, name: c.name.clone() })
         .collect()
 }
 
@@ -22,17 +23,17 @@ pub(super) struct LoadFormSpec<'a, const N: usize> {
     pub(super) active_case: Option<&'a LoadCase>,
     pub(super) base: LoadSummary<N>,
     pub(super) edits: Option<&'a super::super::super::view_model::LoadEdits<N>>,
-    pub(super) labels: fn(CoordSystem) -> [&'static str; N],
+    pub(super) labels: fn(LoadCoordSystem) -> [&'static str; N],
     pub(super) unit_hint: &'static str,
 }
 
 pub(super) fn view<'a, const N: usize>(
-    model: &'a ViewModel,
+    _model: &'a ViewModel,
     spec: LoadFormSpec<'_, N>,
-    on_add_case: impl Fn() + 'a,
-    set_coord: impl Fn(&ViewModel, LoadCaseId, CoordSystem) + Copy + 'a,
-    edit_field: impl Fn(&ViewModel, LoadCaseId, usize, String) + Copy + 'a,
-) -> Element<'a, ()> {
+    on_add_case: impl Fn() -> Message + 'a,
+    set_coord: impl Fn(LoadCaseId, LoadCoordSystem) -> Message + Copy + 'a,
+    edit_field: impl Fn(LoadCaseId, usize, String) -> Message + Copy + 'a,
+) -> Element<'a, Message> {
     let dark = spec.dark;
     let active_case = spec.active_case;
     let base = spec.base;
@@ -45,7 +46,7 @@ pub(super) fn view<'a, const N: usize>(
     let selected_case = active_case.map(|c| NamedOption { id: c.id, name: c.name.clone() });
 
     let selector = dropdown(case_options, selected_case, "Load case", |opt| {
-        model.set_load_case(opt.id);
+        Message::SetLoadCase(opt.id)
     });
     let case_field = super::super::definition_row(
         dark, "Load case", selector, "New load case", on_add_case,
@@ -61,9 +62,9 @@ pub(super) fn view<'a, const N: usize>(
     }
 
     form = form.push(tab_selector(
-        [CoordSystem::Global, CoordSystem::Local],
+        [LoadCoordSystem::Global, LoadCoordSystem::Local],
         effective_coord,
-        move |c| set_coord(model, case_id, c),
+        move |c| set_coord(case_id, c),
     ));
 
     if effective_coord.is_none() {
@@ -80,12 +81,12 @@ pub(super) fn view<'a, const N: usize>(
         sizes::MIXED_LOAD_LABEL_WIDTH
     };
     let mut components = column![].spacing(sizes::FIELD_GAP);
-    let global = labels(CoordSystem::Global);
-    let local = labels(CoordSystem::Local);
+    let global = labels(LoadCoordSystem::Global);
+    let local = labels(LoadCoordSystem::Local);
     for index in 0..N {
         let label = match effective_coord {
-            Some(CoordSystem::Global) => global[index].to_owned(),
-            Some(CoordSystem::Local) => local[index].to_owned(),
+            Some(LoadCoordSystem::Global) => global[index].to_owned(),
+            Some(LoadCoordSystem::Local) => local[index].to_owned(),
             None => format!("{}/{}", global[index], local[index]),
         };
         let (value, placeholder) = if let Some(edited) = edits.and_then(|edit| edit.fields[index].as_ref()) {
@@ -98,7 +99,7 @@ pub(super) fn view<'a, const N: usize>(
         components = components.push(component_field(
             label,
             width,
-            input(placeholder, &value).on_input(move |v| edit_field(model, case_id, index, v)),
+            input(placeholder, &value).on_input(move |v| edit_field(case_id, index, v)),
         ));
     }
     form.push(field(unit_hint, components)).into()

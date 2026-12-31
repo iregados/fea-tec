@@ -1,15 +1,17 @@
 use crate::eng::fem_solver::api::Error;
 use crate::models::{
-    deformed::{DeformedCorner, DeformedShell, DeformedShellCorners},
+    NodeId,
+    output::deformed::{DeformedCorner, DeformedShell, DeformedShellCorners},
     geometry::ShellNodes,
 };
 use super::SolvedCase;
 
 pub(super) fn deformed_shells(result: &SolvedCase<'_>) -> Result<Vec<DeformedShell>, Error> {
     let mut shells = Vec::with_capacity(result.model.shells.len());
-    let corner = |id: usize| -> Result<DeformedCorner, Error> {
+    let corner = |id: NodeId| -> Result<DeformedCorner, Error> {
         let node = result.model.nodes.get(id).ok_or(Error::InvalidNode(id))?;
-        let displacement = *result.displacements.get(id).ok_or(Error::InvalidNode(id))?;
+        let idx = result.model.nodes.dense_index(id).ok_or(Error::InvalidNode(id))?;
+        let displacement = *result.displacements.get(idx).ok_or(Error::InvalidNode(id))?;
         if node.position.iter().any(|v| !v.is_finite())
             || displacement.iter().any(|v| !v.is_finite())
         {
@@ -21,7 +23,7 @@ pub(super) fn deformed_shells(result: &SolvedCase<'_>) -> Result<Vec<DeformedShe
         })
     };
 
-    for shell in &result.model.shells {
+    for (_, shell) in result.model.shells.iter() {
         let corners = match shell.nodes {
             ShellNodes::Triangle([a, b, c]) => {
                 DeformedShellCorners::Triangle([corner(a)?, corner(b)?, corner(c)?])

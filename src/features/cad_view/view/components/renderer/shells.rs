@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use iced::wgpu;
 
-use crate::models::geometry::{Shell, ShellNodes};
+use crate::models::geometry::{Node, NodeId, Shell, ShellId, ShellNodes};
+use crate::models::utils::EntityStore;
 
 // Index the existing node positions. Moving nodes never changes connectivity.
 // Reserve two draft segments just before the committed perimeter range.
@@ -9,6 +10,12 @@ const FACE: u32 = 6;
 const EDGE: u32 = 8;
 const DRAFT: u32 = 4;
 const BYTES: u64 = size_of::<u32>() as u64;
+
+pub(super) struct ShellInteraction<'a> {
+    pub(super) corners: &'a [NodeId],
+    pub(super) selected: Arc<Vec<ShellId>>,
+    pub(super) hover: Option<ShellId>,
+}
 
 pub(super) struct Batch {
     fill: wgpu::RenderPipeline,
@@ -18,18 +25,24 @@ pub(super) struct Batch {
     indices: wgpu::Buffer,
     capacity: u32,
     count: u32,
+    revision: (u64, u64),
     draft: Option<([u32; 4], u32)>,
     highlights: wgpu::Buffer,
-    selected: Arc<Vec<usize>>,
+    selected: Arc<Vec<ShellId>>,
     hover: Option<u32>,
 }
 
-fn write_shell(shell: &Shell, face: &mut [u8], edge: &mut [u8]) {
+fn write_shell(
+    shell: &Shell,
+    nodes: &EntityStore<NodeId, Node>,
+    face: &mut [u8],
+    edge: &mut [u8],
+) {
     // Repeating C collapses the second triangle and the extra perimeter segment.
     let [a, b, c, d] = match shell.nodes {
         ShellNodes::Triangle([a, b, c]) => [a, b, c, c],
         ShellNodes::Quad(ids) => ids,
-    }.map(|id| (id as u32).to_ne_bytes());
+    }.map(|id| (nodes.dense_index(id).unwrap_or(0) as u32).to_ne_bytes());
     face.copy_from_slice([a, b, c, a, c, d].as_flattened());
     edge.copy_from_slice([a, b, b, c, c, d, d, a].as_flattened());
 }
@@ -81,6 +94,7 @@ impl Batch {
             indices: buffer(device, capacity),
             capacity,
             count: 0,
+            revision: (0, 0),
             draft: None,
             highlights: buffer(device, capacity),
             selected: Arc::default(),
@@ -97,20 +111,21 @@ impl Batch {
         self.edge_bindings = position_bind_group(device, &self.edges, uniforms, positions);
     }
 
-    pub(super) fn invalidate_from(&mut self, first: usize) {
-        self.count = self.count.min(first as u32);
-        self.selected = Arc::default();
-    }
-
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        shells: &[Shell],
-        corners: &[usize],
-        selected: Arc<Vec<usize>>,
-        hover: Option<usize>,
+        nodes: &EntityStore<NodeId, Node>,
+        shells: &EntityStore<ShellId, Shell>,
+        interaction: ShellInteraction<'_>,
     ) {
+        let revision = (nodes.revision(), shells.revision());
+        if self.revision != revision {
+            self.count = 0;
+            self.selected = Arc::default();
+            self.revision = revision;
+        }
+        let ShellInteraction { corners, selected, hover } = interaction;
         let count = shells.len() as u32;
         if count > self.capacity {
             self.capacity = count.next_power_of_two();
@@ -118,7 +133,9 @@ impl Batch {
             self.count = 0;
             self.draft = None;
         }
-        self.hover = hover.filter(|&i| i < shells.len() && selected.binary_search(&i).is_err())
+        self.hover = hover
+            .filter(|id| selected.binary_search(id).is_err())
+            .and_then(|id| shells.dense_index(id))
             .map(|i| i as u32);
         // Batch even scattered selections in two draws, reusing the node positions.
         if !Arc::ptr_eq(&self.selected, &selected) {
@@ -134,15 +151,24 @@ impl Batch {
                 let (faces, edges) = data.split_at_mut((len * FACE) as usize * BYTES as usize);
                 let (faces, _) = faces.as_chunks_mut::<{ FACE as usize * BYTES as usize }>();
                 let (edges, _) = edges.as_chunks_mut::<{ EDGE as usize * BYTES as usize }>();
-                for (&i, (face, edge)) in selected.iter().zip(faces.iter_mut().zip(edges)) {
-                    write_shell(&shells[i], face, edge);
+                for (&id, (face, edge)) in selected.iter().zip(faces.iter_mut().zip(edges)) {
+                    if let Some(shell) = shells.get(id) {
+                        write_shell(shell, nodes, face, edge);
+                    }
                 }
             }
             self.selected = selected;
         }
         let draft = match *corners {
-            [a, b] => Some(([0, 0, a as u32, b as u32], 1)),
-            [a, b, c] => Some(([a as u32, b as u32, b as u32, c as u32], 2)),
+            [a, b] => nodes
+                .dense_index(a)
+                .zip(nodes.dense_index(b))
+                .map(|(a, b)| ([0, 0, a as u32, b as u32], 1)),
+            [a, b, c] => nodes
+                .dense_index(a)
+                .zip(nodes.dense_index(b))
+                .zip(nodes.dense_index(c))
+                .map(|((a, b), c)| ([a as u32, b as u32, b as u32, c as u32], 2)),
             _ => None,
         };
         let draft_start = self.capacity * FACE;
@@ -169,8 +195,8 @@ impl Batch {
         let (faces, _) = faces.as_chunks_mut::<{ FACE as usize * BYTES as usize }>();
         let (edges, _) = edges.as_chunks_mut::<{ EDGE as usize * BYTES as usize }>();
         let destinations = faces.iter_mut().zip(edges);
-        for (shell, (face, edge)) in shells[self.count as usize..].iter().zip(destinations) {
-            write_shell(shell, face, edge);
+        for (shell, (face, edge)) in shells.values().skip(self.count as usize).zip(destinations) {
+            write_shell(shell, nodes, face, edge);
         }
         self.count = count;
     }

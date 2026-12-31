@@ -54,9 +54,10 @@ pub(crate) fn read_case<'a>(
     if saved != project::encode_model(model)? {
         return Err("Save changes and rerun analysis before viewing output.".into());
     }
+    let corners = crate::core::domain::geometry::shell::corner_count(&model.shells);
     let (file, ids) = open_results(
-        &output_path(path), model_fingerprint(&saved), model.nodes.len(), model.shell_corner_count(),
-        model.loads.cases.iter().map(|case| case.id),
+        &output_path(path), model_fingerprint(&saved), model.nodes.len(), corners,
+        model.loads.ids(),
     ).map_err(|e| format!("Cannot read results. {e} Run analysis again."))?;
     let row = ids.iter().position(|&id| id == selected.0)
         .ok_or("Run analysis for the selected load case first.")?;
@@ -65,7 +66,7 @@ pub(crate) fn read_case<'a>(
     slice.selections[0] = hdf5_reader::SliceInfoElem::Index(row as _);
     let values = field.read_slice::<f64>(&slice)?;
     let data = values.as_slice().ok_or("Invalid displacement layout.")?;
-    let shell_resultants = if model.shell_corner_count() > 0 {
+    let shell_resultants = if corners > 0 {
         let field = file.dataset("shell_resultants")?;
         let values = field.read_slice::<f64>(&slice)?;
         let rows = values.as_slice().ok_or("Invalid shell resultant layout.")?;

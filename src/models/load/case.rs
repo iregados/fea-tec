@@ -1,26 +1,22 @@
-use std::collections::BTreeMap;
+use crate::models::utils::EntityStore;
 use std::fmt;
 use std::sync::Arc;
 
-use super::{FrameLoad, NodalLoad, ShellLoad};
+use super::{FrameLoad, LoadCaseId, NodeLoad, ShellLoad};
+use crate::models::utils::{FrameId, NodeId, ShellId};
 
+/// Name of the built-in dead load case.
 pub(crate) const DEAD: &str = "DEAD";
+/// Stable ID of the built-in dead load case.
 pub(crate) const DEAD_ID: LoadCaseId = LoadCaseId(1);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct LoadCaseId(pub(crate) u64);
-
+/// Editable name and ID of a load case.
 pub(crate) struct LoadName {
     pub(crate) id: LoadCaseId,
     pub(crate) name: String,
 }
 
-impl LoadName {
-    pub(crate) fn protected(&self) -> bool {
-        self.id == DEAD_ID
-    }
-}
-
+/// Distinguishes dead loads from custom cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadCaseKind {
     Dead,
@@ -36,15 +32,16 @@ impl fmt::Display for LoadCaseKind {
     }
 }
 
+/// Loads and self-weight factor for one case.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadCase {
     pub(crate) id: LoadCaseId,
     pub(crate) name: String,
     pub(crate) kind: LoadCaseKind,
     pub(crate) self_weight_factor: f64,
-    pub(crate) nodal_loads: Arc<BTreeMap<usize, NodalLoad>>,
-    pub(crate) frame_loads: Arc<BTreeMap<usize, FrameLoad>>,
-    pub(crate) shell_loads: Arc<BTreeMap<usize, ShellLoad>>,
+    pub(crate) node_loads: Arc<EntityStore<NodeId, NodeLoad>>,
+    pub(crate) frame_loads: Arc<EntityStore<FrameId, FrameLoad>>,
+    pub(crate) shell_loads: Arc<EntityStore<ShellId, ShellLoad>>,
 }
 
 impl LoadCase {
@@ -53,16 +50,16 @@ impl LoadCase {
         name: String,
         kind: LoadCaseKind,
         self_weight_factor: f64,
-        nodal_loads: BTreeMap<usize, NodalLoad>,
-        frame_loads: BTreeMap<usize, FrameLoad>,
-        shell_loads: BTreeMap<usize, ShellLoad>,
+        node_loads: EntityStore<NodeId, NodeLoad>,
+        frame_loads: EntityStore<FrameId, FrameLoad>,
+        shell_loads: EntityStore<ShellId, ShellLoad>,
     ) -> Self {
         Self {
             id,
             name,
             kind,
             self_weight_factor,
-            nodal_loads: Arc::new(nodal_loads),
+            node_loads: Arc::new(node_loads),
             frame_loads: Arc::new(frame_loads),
             shell_loads: Arc::new(shell_loads),
         }

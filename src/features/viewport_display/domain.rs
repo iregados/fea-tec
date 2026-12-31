@@ -6,7 +6,7 @@ pub(super) const FRAMES: usize = 2;
 pub(super) const SHELLS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Popover {
+pub(crate) enum Popover {
     Display,
     Loads,
 }

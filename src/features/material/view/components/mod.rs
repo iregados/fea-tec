@@ -2,40 +2,40 @@ use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Fill};
 
 use super::super::domain::{Draft, Field};
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::core::components::{
     Icon, icon_button, input, list, list_delete, list_item, modal, scrollable, text_button,
 };
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::material::Material;
 
 pub(crate) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    save: impl Fn(Vec<Material>) + 'a,
-) -> Option<Element<'a, ()>> {
-    let state = model.session();
-    let session = state.as_ref()?;
+) -> Option<Element<'a, Message>> {
+    let session = model.session()?;
     let draft = session.selected.map(|index| &session.items[index]);
-    let main: Element<'a, ()> = match draft {
-        Some(draft) => material_editor(model, draft, session.error),
-        None => empty_state(session.items.is_empty(), model),
+    let main: Element<'a, Message> = match draft {
+        Some(draft) => material_editor(draft, session.error.clone()),
+        None => empty_state(session.items.is_empty()),
     };
     let items = session.items.iter().enumerate().rev().map(|(index, item)| {
+        let id = item.id;
         list_item(
             item.name.clone(),
             session.selected == Some(index),
-            move || model.select(index),
-            Some(list_delete(dark, "Delete material", move || model.delete(index))),
+            move || Message::Select(index),
+            Some(list_delete(dark, "Delete material", move || {
+                Message::Delete(index, id)
+            })),
         )
     });
     let editing = draft.is_some_and(|item| item.existing);
-    let actions = text_button("Save").on_press_with(move || model.save(&save));
+    let actions = text_button("Save").on_press(Message::Save);
     let library = column![
         row![
             text("Materials").size(typography::SUBTITLE),
             space::horizontal(),
-            icon_button(dark, Icon::Add, "New material", false, || model.add()),
+            icon_button(dark, Icon::Add, "New material", false, || {}).map(|()| Message::Add),
         ]
         .align_y(Alignment::Center),
         list(items, "No materials yet"),
@@ -51,11 +51,11 @@ pub(crate) fn view<'a>(
         (sizes::MATERIAL_DIALOG_WIDTH, sizes::MATERIAL_DIALOG_HEIGHT),
         row![library, main].spacing(sizes::CONTROL_GAP),
         actions,
-        || model.cancel(),
+        || Message::Cancel,
     ))
 }
 
-fn empty_state<'a>(no_materials: bool, model: &'a ViewModel) -> Element<'a, ()> {
+fn empty_state<'a>(no_materials: bool) -> Element<'a, Message> {
     let prompt = if no_materials {
         "No materials created yet."
     } else {
@@ -64,7 +64,7 @@ fn empty_state<'a>(no_materials: bool, model: &'a ViewModel) -> Element<'a, ()> 
     container(
         column![
             text(prompt).size(typography::NORMAL).style(colors::muted),
-            text_button("Add material").on_press_with(|| model.add()),
+            text_button("Add material").on_press(Message::Add),
         ]
         .spacing(sizes::FIELD_GAP)
         .align_x(Alignment::Center),
@@ -74,16 +74,15 @@ fn empty_state<'a>(no_materials: bool, model: &'a ViewModel) -> Element<'a, ()> 
 }
 
 fn material_editor<'a>(
-    model: &'a ViewModel,
     draft: &Draft,
-    session_error: Option<&'static str>,
-) -> Element<'a, ()> {
-    let shear_value = draft.shear_mpa().map(format_modulus);
+    session_error: Option<String>,
+) -> Element<'a, Message> {
+    let shear_value = draft.shear().map(format_modulus);
     let mut form = column![
-        text_field(model, "Material name", &draft.name, Field::Name),
-        text_field(model, "Unit weight γ [kN/m³]", &draft.gamma, Field::Gamma),
-        text_field(model, "Young’s modulus E [MPa]", &draft.young, Field::Young),
-        text_field(model, "Poisson’s ratio ν", &draft.poisson, Field::Poisson),
+        text_field("Material name", &draft.name, Field::Name),
+        text_field("Unit weight γ [kN/m³]", &draft.gamma, Field::Gamma),
+        text_field("Young’s modulus E [MPa]", &draft.young, Field::Young),
+        text_field("Poisson’s ratio ν", &draft.poisson, Field::Poisson),
         column![
             text("Shear modulus G [MPa]").size(typography::NORMAL),
             input("—", shear_value.as_deref().unwrap_or("")),
@@ -97,14 +96,13 @@ fn material_editor<'a>(
 }
 
 fn text_field<'a>(
-    model: &'a ViewModel,
     label: &'a str,
     value: &str,
     field: Field,
-) -> Element<'a, ()> {
+) -> Element<'a, Message> {
     column![
         text(label).size(typography::NORMAL),
-        input("", value).on_input(move |next| model.edit(field, next)),
+        input("", value).on_input(move |next| Message::Edit(field, next)),
     ]
     .into()
 }

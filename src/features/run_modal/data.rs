@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use hdf5_writer::{DatasetBuilder, Hdf5Builder, Hdf5Writer, WriteOptions};
 
-use super::domain::{peak, solve};
+use crate::core::domain::analysis::{peak, solve};
 use crate::core::data::{model_fingerprint, output_path};
 use crate::core::data::project::read_verified_json;
 use crate::eng::RunStage;
@@ -127,12 +127,13 @@ pub(crate) fn worker() -> Result<(), String> {
     progress(RunStage::Writing);
     let ids: Vec<_> = results.iter().map(|case| case.id.0).collect();
     let target = output_path(&path);
-    write_results(&target, fingerprint, &ids, model.nodes.len(), model.shell_corner_count(), &results)
+    let corners = crate::core::domain::geometry::shell::corner_count(&model.shells);
+    write_results(&target, fingerprint, &ids, model.nodes.len(), corners, &results)
         .map_err(|e| format!("Could not save {}. {e}", target.display()))?;
     progress(RunStage::Finalizing);
     let summary = ids.iter().zip(&results).map(|(id, result)| {
         let p = peak(result);
-        (*id, p.translation_m, p.reaction_kn)
+        (*id, p.translation, p.reaction)
     }).collect();
     send(Response::Summary(summary)).map_err(|e| e.to_string())
 }

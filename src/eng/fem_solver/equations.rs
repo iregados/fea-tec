@@ -15,13 +15,11 @@ pub(super) fn number(model: &ProjectSnapshot) -> Result<Equations, Error> {
         return Err(Error::TooLarge);
     }
     let mut free = vec![Some(0); 6 * n];
-    for (&node, restraint) in &model.restraints {
-        if node >= n {
-            return Err(Error::InvalidNode(node));
-        }
+    for (node, restraint) in model.restraints.iter() {
+        let idx = model.nodes.dense_index(node).ok_or(Error::InvalidNode(node))?;
         for i in 0..6 {
             if restraint.get(i) {
-                free[6 * node + i] = None;
+                free[6 * idx + i] = None;
             }
         }
     }

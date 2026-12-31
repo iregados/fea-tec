@@ -1,6 +1,7 @@
 use super::{Camera, FRAC_PI_2};
 use crate::core::theme::sizes;
-use crate::models::geometry::Node;
+use crate::models::geometry::{Node, NodeId};
+use crate::models::utils::EntityStore;
 
 impl Camera {
     pub(super) fn xy() -> Self {
@@ -15,8 +16,9 @@ impl Camera {
         Self { yaw: FRAC_PI_2, elevation: 0.0, ..Self::default() }
     }
 
-    pub(super) fn fit(mut self, nodes: &[Node], viewport: [f64; 2]) -> Self {
-        let Some(first) = nodes.first() else {
+    pub(super) fn fit(mut self, nodes: &EntityStore<NodeId, Node>, viewport: [f64; 2]) -> Self {
+        let mut iter = nodes.values();
+        let Some(first) = iter.next() else {
             return self;
         };
         // Measure relative to a nearby point. Include depth so orbiting after
@@ -31,7 +33,7 @@ impl Camera {
         let mut min = [0.0_f64; 3];
         let mut max = min;
         // Straight frames are bounded by their endpoints.
-        for node in &nodes[1..] {
+        for node in iter {
             let [x, y, z] = std::array::from_fn(|i| node.position[i] - first.position[i]);
             for (i, [a, b, c]) in axes.iter().enumerate() {
                 let value = x * a + y * b + z * c;

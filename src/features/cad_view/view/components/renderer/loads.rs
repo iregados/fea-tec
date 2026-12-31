@@ -1,25 +1,19 @@
-use std::collections::BTreeMap;
+use crate::core::domain::viewport::{is_load_axis_selected, selected_shell_load_component};
+use crate::models::utils::EntityStore;
 use std::sync::{Arc, Weak};
 
 use iced::wgpu;
 
 use super::instance_buffer;
 use crate::models::geometry::{Frame, GLOBAL_AXES, Node, Shell, ShellNodes};
-use crate::models::load::{CoordSystem, FrameLoad, LoadCase, NodalLoad, ShellLoad};
-use crate::models::visibility::LoadAxis;
+use crate::models::load::{LoadCoordSystem, FrameLoad, LoadCase, NodeLoad, ShellLoad};
+use crate::models::viewport::LoadAxis;
 
-pub(super) type LoadMap<T> = Arc<BTreeMap<usize, T>>;
-pub(super) type NodalBatch = LoadBatch<NodalLoad, 28, 6>;
+pub(super) type NodeBatch = LoadBatch<crate::models::geometry::NodeId, NodeLoad, 28, 6>;
 // Three quads for the distribution outline and five for arrows.
-pub(super) type FrameBatch = LoadBatch<FrameLoad, 40, 48>;
+pub(super) type FrameBatch = LoadBatch<crate::models::geometry::FrameId, FrameLoad, 40, 48>;
 // One instance per loaded face, up to four tight arrow quads.
-pub(super) type ShellBatch = LoadBatch<ShellLoad, 60, 24>;
-
-pub(super) fn shell_component(load: &ShellLoad, axis: Option<LoadAxis>) -> Option<(usize, f64)> {
-    let axis = axis?;
-    load.uniform_kn_m2.into_iter().enumerate()
-        .find(|&(i, value)| value != 0.0 && axis.matches(load.coord, i))
-}
+pub(super) type ShellBatch = LoadBatch<crate::models::geometry::ShellId, ShellLoad, 60, 24>;
 
 impl ShellBatch {
     pub(super) const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -34,25 +28,30 @@ impl ShellBatch {
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &[Node],
-        shells: &[Shell],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        shells: &crate::models::utils::EntityStore<crate::models::geometry::ShellId, Shell>,
     ) {
-        self.update(ctx, loads, |case| &case.shell_loads, |&id, load| {
-            shell_component(load, ctx.visible).map(|(i, value)| {
-                let shell = &shells[id];
+        self.update(ctx, (nodes.revision(), shells.revision()), loads, |case| &case.shell_loads, |id, load| {
+            selected_shell_load_component(load, ctx.visible).and_then(|(i, value)| {
+                let shell = shells.get(id)?;
                 // Repeat the last corner to identify triangles without a separate flag.
                 let corners = match shell.nodes {
                     ShellNodes::Triangle([a, b, c]) => [a, b, c, c],
                     ShellNodes::Quad(ids) => ids,
                 };
                 let axis = match load.coord {
-                    CoordSystem::Global => GLOBAL_AXES[i],
-                    CoordSystem::Local => shell.local_axes[i],
+                    LoadCoordSystem::Global => GLOBAL_AXES[i],
+                    LoadCoordSystem::Local => shell.local_axes[i],
                 };
-                let [a, b, c, d] = corners.map(|id| nodes[id].position);
+                let [a, b, c, d] = [
+                    nodes.get(corners[0])?.position,
+                    nodes.get(corners[1])?.position,
+                    nodes.get(corners[2])?.position,
+                    nodes.get(corners[3])?.position,
+                ];
                 let direction = axis.map(|v| v * value.signum());
                 let vectors = [a, b, c, d, direction];
-                std::array::from_fn::<_, 15, _>(|j| (vectors[j / 3][j % 3] as f32).to_ne_bytes())
+                Some(std::array::from_fn::<_, 15, _>(|j| (vectors[j / 3][j % 3] as f32).to_ne_bytes()))
             }).into_iter()
         });
     }
@@ -62,20 +61,19 @@ pub(super) struct PrepareContext<'a> {
     pub(super) device: &'a wgpu::Device,
     pub(super) queue: &'a wgpu::Queue,
     pub(super) visible: Option<LoadAxis>,
-    pub(super) revision: u64,
 }
 
-pub(super) struct LoadBatch<T, const BYTES: usize, const VERTICES: u32> {
+pub(super) struct LoadBatch<Id, T, const BYTES: usize, const VERTICES: u32> {
     pipeline: wgpu::RenderPipeline,
     bindings: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     visible_axis: Option<LoadAxis>,
-    geometry_revision: u64,
-    uploaded: Vec<Weak<BTreeMap<usize, T>>>,
+    geometry_revision: (u64, u64),
+    uploaded: Vec<Weak<EntityStore<Id, T>>>,
     instances: Vec<[u8; BYTES]>,
 }
 
-impl NodalBatch {
+impl NodeBatch {
     pub(super) const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: Self::STRIDE,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -86,23 +84,24 @@ impl NodalBatch {
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &[Node],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
     ) {
-        self.update(ctx, loads, |case| &case.nodal_loads, |&node, load| {
-            let element = &nodes[node];
-            let [x, y, z] = element.position;
-            let axes = match load.coord {
-                CoordSystem::Global => GLOBAL_AXES,
-                CoordSystem::Local => element.local_axes,
-            };
-            (0..6).filter_map(move |i| {
-                let value = load.get(i);
-                if !ctx.visible.is_some_and(|a| a.matches(load.coord, i % 3)) || value == 0.0 {
-                    return None;
-                }
-                let [a, b, c] = axes[i % 3].map(|v| v * value.signum());
-                let moment = if i >= 3 { 1.0 } else { 0.0 };
-                Some([x, y, z, a, b, c, moment].map(|v| (v as f32).to_ne_bytes()))
+        self.update(ctx, (nodes.revision(), 0), loads, |case| &case.node_loads, |node, load| {
+            nodes.get(node).into_iter().flat_map(move |element| {
+                let [x, y, z] = element.position;
+                let axes = match load.coord {
+                    LoadCoordSystem::Global => GLOBAL_AXES,
+                    LoadCoordSystem::Local => element.local_axes,
+                };
+                (0..6).filter_map(move |i| {
+                    let value = load.get(i);
+                    if !is_load_axis_selected(ctx.visible, load.coord, i % 3) || value == 0.0 {
+                        return None;
+                    }
+                    let [a, b, c] = axes[i % 3].map(|v| v * value.signum());
+                    let moment = if i >= 3 { 1.0 } else { 0.0 };
+                    Some([x, y, z, a, b, c, moment].map(|v| (v as f32).to_ne_bytes()))
+                })
             })
         });
     }
@@ -119,34 +118,38 @@ impl FrameBatch {
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &[Node],
-        frames: &[Frame],
+        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
     ) {
-        self.update(ctx, loads, |case| &case.frame_loads, |&frame, load| {
-            let element = &frames[frame];
-            let [start, end] = element.nodes.map(|i| nodes[i].position);
-            let axes = match load.coord {
-                CoordSystem::Global => GLOBAL_AXES,
-                CoordSystem::Local => element.local_axes,
-            };
-            let [x, y, z] = start;
-            let [u, v, w] = end;
-            let mut lane = 0.0;
-            (0..3).filter_map(move |i| {
-                let value = load.get(i);
-                if !ctx.visible.is_some_and(|a| a.matches(load.coord, i)) || value == 0.0 {
-                    return None;
+        self.update(ctx, (nodes.revision(), frames.revision()), loads, |case| &case.frame_loads, |frame, load| {
+            frames.get(frame).and_then(|element| {
+                let start = nodes.get(element.nodes[0])?.position;
+                let end = nodes.get(element.nodes[1])?.position;
+                Some((element, start, end))
+            }).into_iter().flat_map(move |(element, start, end)| {
+                let axes = match load.coord {
+                    LoadCoordSystem::Global => GLOBAL_AXES,
+                    LoadCoordSystem::Local => element.local_axes,
+                };
+                let [x, y, z] = start;
+                let [u, v, w] = end;
+                let mut lane = 0.0;
+                (0..3).filter_map(move |i| {
+                    let value = load.get(i);
+                    if !is_load_axis_selected(ctx.visible, load.coord, i) || value == 0.0 {
+                        return None;
                 }
                 let [a, b, c] = axes[i].map(|v| v * value.signum());
                 let offset = lane;
                 lane += 1.0;
                 Some([x, y, z, u, v, w, a, b, c, offset].map(|v| (v as f32).to_ne_bytes()))
+                })
             })
         });
     }
 }
 
-impl<T, const B: usize, const V: u32> LoadBatch<T, B, V> {
+impl<Id: crate::models::utils::EntityId + 'static, T, const B: usize, const V: u32> LoadBatch<Id, T, B, V> {
     const STRIDE: u64 = B as u64;
 
     pub(super) fn new(
@@ -157,7 +160,7 @@ impl<T, const B: usize, const V: u32> LoadBatch<T, B, V> {
             bindings,
             buffer: instance_buffer(device, 256 * Self::STRIDE),
             visible_axis: None,
-            geometry_revision: 0,
+            geometry_revision: (0, 0),
             uploaded: Vec::new(),
             instances: Vec::new(),
         }
@@ -166,14 +169,15 @@ impl<T, const B: usize, const V: u32> LoadBatch<T, B, V> {
     fn update<'a, const N: usize, I: Iterator<Item = [[u8; 4]; N]>>(
         &mut self,
         ctx: &PrepareContext<'_>,
+        geometry_revision: (u64, u64),
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        map: fn(&LoadCase) -> &LoadMap<T>,
-        encode: impl Fn(&'a usize, &'a T) -> I,
+        map: fn(&LoadCase) -> &Arc<EntityStore<Id, T>>,
+        encode: impl Fn(Id, &'a T) -> I,
     ) where T: 'a {
         // Reindexing also changes the weak key when geometry is deleted.
         let maps = loads.map(map).filter(|items| !items.is_empty());
         if self.visible_axis == ctx.visible
-            && self.geometry_revision == ctx.revision
+            && self.geometry_revision == geometry_revision
             && self.uploaded.iter().map(Weak::as_ptr).eq(maps.clone().map(Arc::as_ptr))
         {
             return;
@@ -207,7 +211,7 @@ impl<T, const B: usize, const V: u32> LoadBatch<T, B, V> {
                 self.instances[first..end].as_flattened());
         }
         self.visible_axis = ctx.visible;
-        self.geometry_revision = ctx.revision;
+        self.geometry_revision = geometry_revision;
         self.uploaded.clear();
         self.uploaded.extend(maps.map(Arc::downgrade));
     }

@@ -1,8 +1,9 @@
+use crate::core::domain::output::forces::shell_force::scale_range;
 use std::sync::{Arc, Weak};
 
 use iced::wgpu;
 
-use crate::models::shell_force::{ShellForceCorners, ShellForceView};
+use crate::models::output::forces::shell_force::{ShellForceCorners, ShellForceView};
 
 pub(super) const SHELL_CONTOUR_DIVS: u32 = 2;
 const SHELL_STRIDE: u64 = 4 * size_of::<[f32; 4]>() as u64;
@@ -215,7 +216,7 @@ impl Batch {
         let mut min_pt = [f64::INFINITY; 3];
         let mut max_pt = [f64::NEG_INFINITY; 3];
         // Normalize before narrowing so nearby values with a large offset stay distinct.
-        let (range_min, range_max) = view.scale_range();
+        let (range_min, range_max) = scale_range(view);
         let span = range_max - range_min;
         for (i, shell) in view.shells.iter().enumerate() {
             let [a, b, c, d] = match shell.corners {

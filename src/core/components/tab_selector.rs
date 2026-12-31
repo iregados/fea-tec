@@ -7,12 +7,12 @@ use iced::{Element, Fill, Padding};
 use super::panel::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a>(
+pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 'a>(
     items: impl IntoIterator<Item = T>,
     selected: Option<T>,
-    on_select: impl Fn(T) + 'a,
-) -> Element<'a, ()> {
-    let on_select: Rc<dyn Fn(T) + 'a> = Rc::new(on_select);
+    on_select: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
+    let on_select: Rc<dyn Fn(T) -> M + 'a> = Rc::new(on_select);
     let tabs = items.into_iter().map(|item| {
         let active = selected.as_ref() == Some(&item);
         let on_select = Rc::clone(&on_select);
@@ -21,7 +21,7 @@ pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a>(
             .wrapping(text::Wrapping::None);
         let padded_label = container(label).padding(sizes::TAB_PADDING);
 
-        let content: Element<'a, ()> = if active {
+        let content: Element<'a, M> = if active {
             let indicator = container(Space::new().width(Fill).height(sizes::TAB_INDICATOR))
                 .style(|theme| container::Style::default().background(colors::get(theme).accent));
             stack![
@@ -36,15 +36,13 @@ pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a>(
             padded_label.into()
         };
 
-        button(content)
+        let mut btn = button(content)
             .padding(Padding::ZERO)
-            .style(tab_style(active))
-            .on_press_with(move || {
-                if !active {
-                    on_select(item.clone());
-                }
-            })
-            .into()
+            .style(tab_style(active));
+        if !active {
+            btn = btn.on_press_with(move || on_select(item.clone()));
+        }
+        btn.into()
     });
 
     let scrollbar = scrollable::Scrollbar::new()

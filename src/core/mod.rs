@@ -1,10 +1,10 @@
 pub(crate) mod components;
-pub(crate) mod notification;
 pub(crate) mod data;
-pub(crate) mod result_session;
+pub(crate) mod domain;
 pub(crate) mod theme;
+pub(crate) mod util;
 
-use crate::models::{load::LoadCaseId, material::MaterialId, frame_section::FrameSectionId};
+use crate::models::{load::LoadCaseId, definitions::material::MaterialId, definitions::frame_section::FrameSectionId};
 
 pub(crate) const APP_NAME: &str = "FEA Tec";
 
@@ -15,7 +15,7 @@ pub(crate) enum DefinitionAction {
     AddFrameSection,
     EditFrameSection(FrameSectionId),
     AddShellSection,
-    EditShellSection(crate::models::shell_section::ShellSectionId),
+    EditShellSection(crate::models::definitions::shell_section::ShellSectionId),
     AddLoad,
     EditLoad(LoadCaseId),
 }

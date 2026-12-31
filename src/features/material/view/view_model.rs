@@ -1,88 +1,108 @@
-use futures_signals::signal::{Mutable, Signal};
-
 use super::super::domain::{Field, Session};
-use crate::models::material::{Material, MaterialId};
+use crate::models::definitions::material::{Material, MaterialId};
+use crate::models::utils::EntityStore;
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Edit(Field, String),
+    Add,
+    Select(usize),
+    Delete(usize, MaterialId),
+    Save,
+    Cancel,
+}
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    session: Mutable<Option<Session>>,
+    session: Option<Session>,
 }
 
 impl ViewModel {
     pub(crate) fn is_open(&self) -> bool {
-        self.session.lock_ref().is_some()
+        self.session.is_some()
     }
 
-    pub(crate) fn changes(&self) -> impl Signal<Item = ()> + use<> {
-        self.session.signal_ref(|_| ())
+    pub(crate) fn open(&mut self, items: &EntityStore<MaterialId, Material>) {
+        let sorted = items.iter_sorted().into_iter().map(|(_, m)| m.clone()).collect();
+        self.session = Some(Session::new(sorted));
     }
 
-    pub(crate) fn open(&self, items: Vec<Material>) {
-        self.session.set(Some(Session::new(items)));
-    }
-
-    pub(crate) fn open_id(&self, items: Vec<Material>, id: MaterialId) {
-        let mut session = Session::new(items);
+    pub(crate) fn open_id(&mut self, items: &EntityStore<MaterialId, Material>, id: MaterialId) {
+        let sorted = items.iter_sorted().into_iter().map(|(_, m)| m.clone()).collect();
+        let mut session = Session::new(sorted);
         if let Some(index) = session.items.iter().position(|item| item.id == id) {
             session.selected = Some(index);
         }
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn open_new(&self, items: Vec<Material>) {
-        let mut session = Session::new(items);
+    pub(crate) fn open_new(&mut self, items: &EntityStore<MaterialId, Material>) {
+        let sorted = items.iter_sorted().into_iter().map(|(_, m)| m.clone()).collect();
+        let mut session = Session::new(sorted);
         session.add();
-        self.session.set(Some(session));
+        self.session = Some(session);
     }
 
-    pub(crate) fn cancel(&self) {
-        self.session.set(None);
+    pub(crate) fn cancel(&mut self) {
+        self.session = None;
     }
 
-    pub(super) fn session(&self) -> impl std::ops::Deref<Target = Option<Session>> + '_ {
-        self.session.lock_ref()
+    pub(super) fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
-    pub(super) fn edit(&self, field: Field, value: String) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn edit(&mut self, field: Field, value: String) {
+        let Some(session) = self.session.as_mut() else { return };
         let Some(index) = session.selected else { return };
         session.items[index].set_field(field, value);
         session.error = None;
     }
 
-    pub(super) fn add(&self) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn add(&mut self) {
+        if let Some(session) = self.session.as_mut() {
             session.add();
         }
     }
 
-    pub(super) fn select(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
+    pub(crate) fn select(&mut self, index: usize) {
+        if let Some(session) = self.session.as_mut() {
             session.selected = Some(index);
             session.error = None;
         }
     }
 
-    pub(super) fn delete(&self, index: usize) {
-        if let Some(session) = self.session.lock_mut().as_mut() {
-            session.delete(index);
+    pub(crate) fn delete(&mut self, index: usize, validation: Result<(), String>) {
+        if let Some(session) = self.session.as_mut() {
+            match validation {
+                Ok(()) => session.delete(index),
+                Err(error) => {
+                    session.selected = Some(index);
+                    session.error = Some(error);
+                }
+            }
         }
     }
 
-    pub(super) fn save(&self, commit: impl FnOnce(Vec<Material>)) {
-        let mut state = self.session.lock_mut();
-        let Some(session) = state.as_mut() else { return };
+    pub(crate) fn save(
+        &mut self,
+        commit: impl FnOnce(EntityStore<MaterialId, Material>) -> Result<(), String>,
+    ) {
+        let Some(session) = self.session.as_mut() else { return };
         let items = match session.materials() {
             Ok(items) => items,
             Err((index, error)) => {
                 session.selected = Some(index);
-                session.error = Some(error);
+                session.error = Some(error.into());
                 return;
             }
         };
-        *state = None;
-        drop(state);
-        commit(items);
+        match commit(EntityStore::from_entries(items.into_iter().map(|m| (m.id, m)))) {
+            Ok(()) => self.cancel(),
+            Err(error) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.error = Some(error);
+                }
+            }
+        }
     }
 }

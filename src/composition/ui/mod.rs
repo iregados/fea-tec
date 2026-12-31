@@ -6,54 +6,49 @@ mod viewport;
 
 use iced::Element;
 
-use crate::app::App;
+use crate::app::{App, Signal};
 use crate::main_window;
-use crate::features::{action_toolbar, selection, transform};
+use crate::features::{action_toolbar, notification, selection};
 use action_toolbar::Tool;
 use crate::features::properties_panel::Creation;
 
-#[derive(Clone, Copy)]
-struct ToolState {
-    creation: Option<Creation>,
-    operation: Option<transform::Operation>,
-    picking: bool,
-    preview: Option<[f64; 3]>,
-}
-
-pub(crate) fn view(app: &App) -> Element<'_, ()> {
-    let dark = app.theme.dark();
-    let selection = app.selection.model(app.model.draft());
-    let creation = match app.tools.selection().get() {
+pub(crate) fn view(app: &App) -> Element<'_, Signal> {
+    let settings = app.settings();
+    let mut state = app.state();
+    let creation = match app.tools.selection() {
         Some(Tool::Node) => Some(Creation::Node),
         Some(Tool::Frame) => Some(Creation::Frame),
         Some(Tool::Shell) => Some(Creation::Shell),
         Some(Tool::Copy | Tool::Move | Tool::Divide) | None => None,
     };
     let operation = app.operation();
-    let has_selection = !selection.is_empty();
+    let has_selection = !state.selection.is_empty();
     let picking = operation.is_some() && app.transform.is_picking(has_selection);
     let preview = operation.and_then(|_| app.transform.preview(app.cursor_point(), has_selection));
-    let tool = ToolState { creation, operation, picking, preview };
-    let dialog = dialogs::view(app, dark);
-    let options = viewport::options(app, dark, selection.clone(), tool, dialog.is_some());
+    state.viewport.node_hover_only = matches!(creation, Some(Creation::Frame)) || picking;
+    state.viewport.preview = preview;
+    let dialog = dialogs::view(app, settings, &state.assignments.loads);
+    let window = app.window.state(dialog.is_some());
     let post = (app.locker.locked() && !app.locker.busy()).then_some((
-        options.deformed.is_some(),
-        options.frame_force.is_some() || options.shell_force.is_some(),
+        state.viewport.deformed.is_some(),
+        state.viewport.frame_force.is_some() || state.viewport.shell_force.is_some(),
     ));
+    let cursor = state.viewport.cursor;
+    let area = state.viewport.selection_box();
     let content = main_window::view(
-        header::view(app, dark, post),
-        action_toolbar::view(dark, &app.tools, |tool| app.select_tool(tool)),
-        app.window.tree_open().then(|| tree::view(app, selection.clone())),
-        viewport::view(app, options, tool),
-        properties::view(app, dark, selection.clone(), tool),
+        header::view(app, settings, post),
+        action_toolbar::view(settings.dark, &app.tools).map(Signal::SelectTool),
+        window.tree_open.then(|| tree::view(app, state.clone(), window)),
+        viewport::view(app, state.clone(), settings, window, creation, operation, picking),
+        properties::view(app, settings, state.clone(), window.properties_width, creation, operation),
         app.tools.active_label(),
-        app.model.draft().lock_ref().cursor,
-        selection::status(&selection),
+        cursor,
+        selection::status(&state.selection, area).map(|()| Signal::Tick),
     );
     main_window::with_overlays(
-        &app.window,
         content,
         dialog,
-        crate::core::notification::panel(&app.notifications),
+        notification::panel(&app.notifications).map(|el| el.map(Signal::DismissNotification)),
+        Signal::Window,
     )
 }

@@ -18,7 +18,7 @@ pub(super) fn recover(
     report: &mut impl FnMut(RunStage),
 ) -> Result<Vec<CaseResult>, Error> {
     let mut results = Vec::with_capacity(loads.ncols());
-    let corners = problem.model.shell_corner_count();
+    let corners = problem.model.shells.values().map(|s| super::shell::corner_ids(s).len()).sum();
     let total = problem.cases.len() + problem.model.shells.len();
     for (c, case) in problem.cases.iter().enumerate() {
         report(RunStage::Recovering { completed: c, total });
@@ -35,7 +35,7 @@ pub(super) fn recover(
             let i = dof as usize;
             reactions[i / 6][i % 6] += value * u[(row as usize, c)];
         }
-        for (node, item) in problem.model.nodes.iter().enumerate() {
+        for (node, (_, item)) in problem.model.nodes.iter().enumerate() {
             if item.local_axes == GLOBAL_AXES {
                 continue;
             }
@@ -56,9 +56,9 @@ pub(super) fn recover(
             id: case.id, displacements, reactions, shell_resultants: Vec::with_capacity(corners),
         });
     }
-    for i in 0..problem.model.shells.len() {
+    for (i, (shell_id, _)) in problem.model.shells.iter().enumerate() {
         report(RunStage::Recovering { completed: problem.cases.len() + i, total });
-        super::shell::recover(problem, i, &mut results)?;
+        super::shell::recover(problem, shell_id, &mut results)?;
     }
     Ok(results)
 }

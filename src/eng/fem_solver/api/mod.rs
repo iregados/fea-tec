@@ -2,7 +2,7 @@
 mod solve;
 pub(crate) mod validate;
 
-use crate::models::load::LoadCaseId;
+use crate::models::{FrameId, NodeId, ShellId, load::LoadCaseId};
 pub(crate) use solve::solve_linear;
 
 /// Per-node global components in translation/rotation order X, Y, Z.
@@ -19,10 +19,10 @@ pub(crate) struct CaseResult {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Error {
     EmptyProblem,
-    InvalidNode(usize),
-    InvalidFrame(usize),
-    InvalidShell(usize),
-    InvalidProperties(usize),
+    InvalidNode(NodeId),
+    InvalidFrame(FrameId),
+    InvalidShell(ShellId),
+    InvalidProperties(FrameId),
     InvalidSelection,
     InvalidLoadCase(LoadCaseId),
     TooLarge,

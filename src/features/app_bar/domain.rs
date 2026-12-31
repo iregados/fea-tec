@@ -4,6 +4,7 @@ pub(crate) enum Mode {
     Pan,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialog {
     Material,
     FrameSection,

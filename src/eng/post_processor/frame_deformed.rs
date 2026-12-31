@@ -1,5 +1,6 @@
+use crate::core::domain::output::deformed::frame_deformed::displacement_magnitude;
 use crate::models::{
-    deformed::{DeformedExtremum, DeformedFrame, displacement_magnitude},
+    output::deformed::{DeformedExtremum, DeformedFrame},
     geometry::Axes,
 };
 use crate::eng::{fem_solver::api::Error, frame::{self, Rigidity, dot, shear_parameter}};
@@ -7,12 +8,14 @@ use super::SolvedCase;
 
 pub(super) fn deformed_frames(result: &SolvedCase<'_>) -> Result<Vec<DeformedFrame>, Error> {
     let mut frames = Vec::with_capacity(result.model.frames.len());
-    for element in frame::frames(result.model) {
+    for (_, element) in frame::frames(result.model) {
         let element = element?;
         let [a, b] = element.frame.nodes;
+        let a_idx = result.model.nodes.dense_index(a).ok_or(Error::InvalidNode(a))?;
+        let b_idx = result.model.nodes.dense_index(b).ok_or(Error::InvalidNode(b))?;
         frames.push(frame_deformed(
             element.principal_axes, [element.start.position, element.end.position],
-            [result.displacements[a], result.displacements[b]], element.length, &element.rigidity,
+            [result.displacements[a_idx], result.displacements[b_idx]], element.length, &element.rigidity,
         )?);
     }
     Ok(frames)

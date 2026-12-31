@@ -15,7 +15,7 @@ fn panel_style(theme: &iced::Theme) -> container::Style {
         )
 }
 
-pub(super) fn pill_frame<'a>(content: impl Into<Element<'a, ()>>) -> Element<'a, ()> {
+pub(super) fn pill_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     opaque(
         container(content)
             .padding(sizes::NAV_GAP)
@@ -23,7 +23,7 @@ pub(super) fn pill_frame<'a>(content: impl Into<Element<'a, ()>>) -> Element<'a,
     )
 }
 
-pub(super) fn popover_card<'a>(content: Element<'a, ()>) -> Element<'a, ()> {
+pub(super) fn popover_card<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     opaque(
         container(scrollable(content))
             .width(sizes::DISPLAY_POPOVER_WIDTH)

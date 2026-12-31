@@ -1,3 +1,4 @@
+use crate::core::domain::geometry::shell::corner_ids;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -5,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 mod validation;
 
-use crate::models::{ProjectSnapshot, load::{CoordSystem, LoadCaseKind}, frame_section::FrameSectionShape};
+use crate::models::{ProjectSnapshot, load::{LoadCaseKind, LoadCoordSystem}, definitions::frame_section::FrameSectionShape};
 
 #[derive(Serialize, Deserialize)]
 struct ProjectJson {
@@ -15,14 +16,15 @@ struct ProjectJson {
     shell_sections: Vec<ShellSectionJson>,
     materials: Vec<MaterialJson>,
     frame_sections: Vec<FrameSectionJson>,
-    restraints: BTreeMap<usize, RestraintJson>,
-    frame_properties: BTreeMap<usize, FramePropertyJson>,
-    shell_properties: BTreeMap<usize, ShellPropertyJson>,
+    restraints: BTreeMap<u64, RestraintJson>,
+    frame_properties: BTreeMap<u64, FramePropertyJson>,
+    shell_properties: BTreeMap<u64, ShellPropertyJson>,
     load_cases: Vec<LoadCaseJson>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct NodeJson {
+    id: u64,
     label: String,
     position: [f64; 3],
     local_angles_deg: [f64; 3],
@@ -30,16 +32,18 @@ struct NodeJson {
 
 #[derive(Serialize, Deserialize)]
 struct FrameJson {
+    id: u64,
     label: String,
-    nodes: [usize; 2],
+    nodes: [u64; 2],
     roll_deg: f64,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ShellJson {
+    id: u64,
     angle_deg: f64,
     label: String,
-    nodes: Vec<usize>,
+    nodes: Vec<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,9 +129,9 @@ struct LoadCaseJson {
     name: String,
     kind: LoadCaseKindJson,
     self_weight_factor: f64,
-    nodal_loads: BTreeMap<usize, NodalLoadJson>,
-    frame_loads: BTreeMap<usize, FrameLoadJson>,
-    shell_loads: BTreeMap<usize, ShellLoadJson>,
+    node_loads: BTreeMap<u64, NodeLoadJson>,
+    frame_loads: BTreeMap<u64, FrameLoadJson>,
+    shell_loads: BTreeMap<u64, ShellLoadJson>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,22 +147,22 @@ enum CoordSystemJson {
 }
 
 #[derive(Serialize, Deserialize)]
-struct NodalLoadJson {
+struct NodeLoadJson {
     coord: CoordSystemJson,
-    force_kn: [f64; 3],
-    moment_kn_m: [f64; 3],
+    force: [f64; 3],
+    moment: [f64; 3],
 }
 
 #[derive(Serialize, Deserialize)]
 struct FrameLoadJson {
     coord: CoordSystemJson,
-    uniform_kn_m: [f64; 3],
+    uniform: [f64; 3],
 }
 
 #[derive(Serialize, Deserialize)]
 struct ShellLoadJson {
     coord: CoordSystemJson,
-    uniform_kn_m2: [f64; 3],
+    uniform: [f64; 3],
 }
 
 pub(crate) fn write_json(path: &Path, snapshot: &ProjectSnapshot) -> Result<(), String> {
@@ -196,132 +200,135 @@ fn read_definition(path: &Path) -> Result<ProjectJson, String> {
 
 fn to_json(s: &ProjectSnapshot) -> ProjectJson {
     ProjectJson {
-        nodes: s.nodes.iter().map(|n| NodeJson {
+        nodes: s.nodes.iter_sorted().into_iter().map(|(id, n)| NodeJson {
+            id: id.0,
             label: n.label.clone(),
             position: n.position,
             local_angles_deg: n.local_angles_deg,
         }).collect(),
-        frames: s.frames.iter().map(|f| FrameJson {
+        frames: s.frames.iter_sorted().into_iter().map(|(id, f)| FrameJson {
+            id: id.0,
             label: f.label.clone(),
-            nodes: f.nodes,
+            nodes: f.nodes.map(|id| id.0),
             roll_deg: f.roll_deg,
         }).collect(),
-        shell_sections: s.shell_sections.iter().map(|section| ShellSectionJson {
-            id: section.id.0,
+        shell_sections: s.shell_sections.iter_sorted().into_iter().map(|(id, section)| ShellSectionJson {
+            id: id.0,
             name: section.name.clone(),
-            thickness_m: section.thickness_m(),
+            thickness_m: section.thickness,
         }).collect(),
-        shells: s.shells.iter().map(|shell| ShellJson {
+        shells: s.shells.iter_sorted().into_iter().map(|(id, shell)| ShellJson {
+            id: id.0,
             angle_deg: shell.angle_deg,
             label: shell.label.clone(),
-            nodes: shell.nodes.indices().to_vec(),
+            nodes: corner_ids(&shell.nodes).iter().map(|id| id.0).collect(),
         }).collect(),
-        materials: s.materials.iter().map(|m| MaterialJson {
-            id: m.id.0,
+        materials: s.materials.iter_sorted().into_iter().map(|(id, m)| MaterialJson {
+            id: id.0,
             name: m.name.clone(),
-            young_mpa: m.young_mpa,
-            shear_mpa: m.shear_mpa,
+            young_mpa: m.young,
+            shear_mpa: m.shear,
             poisson: m.poisson,
-            gamma_kn_m3: m.gamma_kn_m3,
+            gamma_kn_m3: m.gamma,
         }).collect(),
-        frame_sections: s.frame_sections.iter().map(|sec| FrameSectionJson {
-            id: sec.id.0,
+        frame_sections: s.frame_sections.iter_sorted().into_iter().map(|(id, sec)| FrameSectionJson {
+            id: id.0,
             name: sec.name.clone(),
             shape: match sec.geometry.shape() {
-                FrameSectionShape::Rectangular { width_m, height_m } => FrameSectionShapeJson::Rectangular { width_m, height_m },
-                FrameSectionShape::Circular { diameter_m } => FrameSectionShapeJson::Circular { diameter_m },
+                FrameSectionShape::Rectangular { width, height } => FrameSectionShapeJson::Rectangular { width_m: width, height_m: height },
+                FrameSectionShape::Circular { diameter } => FrameSectionShapeJson::Circular { diameter_m: diameter },
                 FrameSectionShape::TSection {
-                    flange_width_m,
-                    height_m,
-                    flange_thickness_m,
-                    web_thickness_m,
+                    flange_width,
+                    height,
+                    flange_thickness,
+                    web_thickness,
                 } => FrameSectionShapeJson::TSection {
-                    flange_width_m,
-                    height_m,
-                    flange_thickness_m,
-                    web_thickness_m,
+                    flange_width_m: flange_width,
+                    height_m: height,
+                    flange_thickness_m: flange_thickness,
+                    web_thickness_m: web_thickness,
                 },
                 FrameSectionShape::ISection {
-                    top_flange_width_m,
-                    bottom_flange_width_m,
-                    height_m,
-                    top_flange_thickness_m,
-                    bottom_flange_thickness_m,
-                    web_thickness_m,
+                    top_flange_width,
+                    bottom_flange_width,
+                    height,
+                    top_flange_thickness,
+                    bottom_flange_thickness,
+                    web_thickness,
                 } => FrameSectionShapeJson::ISection {
-                    top_flange_width_m,
-                    bottom_flange_width_m,
-                    height_m,
-                    top_flange_thickness_m,
-                    bottom_flange_thickness_m,
-                    web_thickness_m,
+                    top_flange_width_m: top_flange_width,
+                    bottom_flange_width_m: bottom_flange_width,
+                    height_m: height,
+                    top_flange_thickness_m: top_flange_thickness,
+                    bottom_flange_thickness_m: bottom_flange_thickness,
+                    web_thickness_m: web_thickness,
                 },
                 FrameSectionShape::HollowCircular {
-                    outer_diameter_m,
-                    wall_thickness_m,
+                    outer_diameter,
+                    wall_thickness,
                 } => FrameSectionShapeJson::HollowCircular {
-                    outer_diameter_m,
-                    wall_thickness_m,
+                    outer_diameter_m: outer_diameter,
+                    wall_thickness_m: wall_thickness,
                 },
                 FrameSectionShape::HollowRectangular {
-                    width_m,
-                    height_m,
-                    flange_thickness_m,
-                    web_thickness_m,
+                    width,
+                    height,
+                    flange_thickness,
+                    web_thickness,
                 } => FrameSectionShapeJson::HollowRectangular {
-                    width_m,
-                    height_m,
-                    flange_thickness_m,
-                    web_thickness_m,
+                    width_m: width,
+                    height_m: height,
+                    flange_thickness_m: flange_thickness,
+                    web_thickness_m: web_thickness,
                 },
             },
         }).collect(),
-        restraints: s.restraints.iter().map(|(&i, r)| (i, RestraintJson {
+        restraints: s.restraints.iter().map(|(id, r)| (id.0, RestraintJson {
             u1: r.u1, u2: r.u2, u3: r.u3, r1: r.r1, r2: r.r2, r3: r.r3,
         })).collect(),
-        frame_properties: s.frame_properties.iter().map(|(&i, p)| (i, FramePropertyJson {
+        frame_properties: s.frame_properties.iter().map(|(id, p)| (id.0, FramePropertyJson {
             material: p.material.map(|id| id.0),
             section: p.section.map(|id| id.0),
         })).collect(),
-        shell_properties: s.shell_properties.iter().map(|(&i, p)| (i, ShellPropertyJson {
+        shell_properties: s.shell_properties.iter().map(|(id, p)| (id.0, ShellPropertyJson {
             material: p.material.map(|id| id.0),
             section: p.section.map(|id| id.0),
         })).collect(),
-        load_cases: s.loads.cases.iter().map(|c| LoadCaseJson {
-            id: c.id.0,
+        load_cases: s.loads.iter_sorted().into_iter().map(|(id, c)| LoadCaseJson {
+            id: id.0,
             name: c.name.clone(),
             kind: match c.kind {
                 LoadCaseKind::Dead => LoadCaseKindJson::Dead,
                 LoadCaseKind::Custom => LoadCaseKindJson::Custom,
             },
             self_weight_factor: c.self_weight_factor,
-            nodal_loads: c.nodal_loads.iter().map(|(&i, l)| (i, NodalLoadJson {
+            node_loads: c.node_loads.iter().map(|(id, l)| (id.0, NodeLoadJson {
                 coord: to_coord(l.coord),
-                force_kn: l.force_kn,
-                moment_kn_m: l.moment_kn_m,
+                force: l.force,
+                moment: l.moment,
             })).collect(),
-            frame_loads: c.frame_loads.iter().map(|(&i, l)| (i, FrameLoadJson {
+            frame_loads: c.frame_loads.iter().map(|(id, l)| (id.0, FrameLoadJson {
                 coord: to_coord(l.coord),
-                uniform_kn_m: l.uniform_kn_m,
+                uniform: l.uniform,
             })).collect(),
-            shell_loads: c.shell_loads.iter().map(|(&i, l)| (i, ShellLoadJson {
+            shell_loads: c.shell_loads.iter().map(|(id, l)| (id.0, ShellLoadJson {
                 coord: to_coord(l.coord),
-                uniform_kn_m2: l.uniform_kn_m2,
+                uniform: l.uniform,
             })).collect(),
         }).collect(),
     }
 }
 
-fn to_coord(coord: CoordSystem) -> CoordSystemJson {
+fn to_coord(coord: LoadCoordSystem) -> CoordSystemJson {
     match coord {
-        CoordSystem::Global => CoordSystemJson::Global,
-        CoordSystem::Local => CoordSystemJson::Local,
+        LoadCoordSystem::Global => CoordSystemJson::Global,
+        LoadCoordSystem::Local => CoordSystemJson::Local,
     }
 }
 
-fn from_coord(coord: CoordSystemJson) -> CoordSystem {
+fn from_coord(coord: CoordSystemJson) -> LoadCoordSystem {
     match coord {
-        CoordSystemJson::Global => CoordSystem::Global,
-        CoordSystemJson::Local => CoordSystem::Local,
+        CoordSystemJson::Global => LoadCoordSystem::Global,
+        CoordSystemJson::Local => LoadCoordSystem::Local,
     }
 }

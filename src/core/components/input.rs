@@ -3,7 +3,7 @@ use iced::widget::{TextInput, text_input};
 
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn input<'a>(placeholder: &str, value: &str) -> TextInput<'a, ()> {
+pub(crate) fn input<'a, M: Clone + 'a>(placeholder: &str, value: &str) -> TextInput<'a, M> {
     text_input(placeholder, value)
         .size(typography::NORMAL)
         .style(|theme, status| {

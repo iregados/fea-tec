@@ -4,4 +4,4 @@ mod view;
 
 pub(crate) use data::ResultFiles;
 
-pub(crate) use view::{ViewModel, view};
+pub(crate) use view::{Message, ViewModel, view};

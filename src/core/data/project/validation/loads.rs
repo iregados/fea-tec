@@ -1,84 +1,85 @@
 use std::collections::HashSet;
 
+use crate::core::domain::file::validate;
+
 use crate::core::data::project::{LoadCaseJson, LoadCaseKindJson, from_coord};
-use crate::models::load::{
-    DEAD, DEAD_ID, FrameLoad, LoadCase, LoadCaseId, LoadCaseKind, LoadState, NodalLoad, ShellLoad,
+use crate::models::{
+    FrameId, NodeId, ShellId,
+    geometry::{Frame, Node, Shell},
+    load::{FrameLoad, LoadCase, LoadCaseId, LoadCaseKind, NodeLoad, ShellLoad},
+    utils::EntityStore,
 };
 
 pub(super) fn validate(
     raw: Vec<LoadCaseJson>,
-    node_count: usize,
-    frame_count: usize,
-    shell_count: usize,
-) -> Result<LoadState, String> {
-    let mut case_ids = HashSet::new();
-    let mut case_names = HashSet::new();
+    nodes: &EntityStore<NodeId, Node>,
+    frames: &EntityStore<FrameId, Frame>,
+    shells: &EntityStore<ShellId, Shell>,
+) -> Result<EntityStore<LoadCaseId, LoadCase>, String> {
+    let mut case_names = HashSet::with_capacity(raw.len());
     let cases = raw.into_iter().map(|c| {
-        if c.id == 0 || !case_ids.insert(c.id) {
-            return Err(format!("Invalid or duplicate load case id '{}'.", c.id));
-        }
-        let name = c.name.trim();
-        if name.is_empty() || !case_names.insert(name.to_ascii_lowercase()) {
+        if !validate::validate_name(&mut case_names, &c.name) {
             return Err(format!("Invalid or duplicate load case '{}'.", c.name));
         }
-        c.into_case(node_count, frame_count, shell_count)
+        c.into_case(nodes, frames, shells)
     }).collect::<Result<Vec<_>, String>>()?;
 
-    if !cases.first().is_some_and(|c| c.id == DEAD_ID && c.name == DEAD && c.kind == LoadCaseKind::Dead) {
-        return Err("The first load case must be DEAD with ID 1 and kind Dead.".into());
-    }
-    Ok(LoadState { cases })
+    validate::validate_dead(&cases)?;
+    EntityStore::try_from_entries(cases.into_iter().map(|c| (c.id, c)))
 }
 
 impl LoadCaseJson {
-    fn into_case(self, node_count: usize, frame_count: usize, shell_count: usize) -> Result<LoadCase, String> {
+    fn into_case(
+        self,
+        nodes: &EntityStore<NodeId, Node>,
+        frames: &EntityStore<FrameId, Frame>,
+        shells: &EntityStore<ShellId, Shell>,
+    ) -> Result<LoadCase, String> {
         let name = self.name.trim();
-        if !self.self_weight_factor.is_finite() {
-            return Err(format!("Load case '{name}' has a non-finite self-weight factor."));
-        }
-        for (&i, load) in &self.nodal_loads {
-            if i >= node_count {
-                return Err(format!("Load case '{name}' references missing node {i}."));
-            }
-            if !load.force_kn.iter().chain(&load.moment_kn_m).all(|v| v.is_finite()) {
-                return Err(format!("Load case '{name}' has a non-finite load on node {i}."));
-            }
-        }
-        for (&i, load) in &self.frame_loads {
-            if i >= frame_count {
-                return Err(format!("Load case '{name}' references missing frame {i}."));
-            }
-            if !load.uniform_kn_m.iter().all(|v| v.is_finite()) {
-                return Err(format!("Load case '{name}' has a non-finite load on frame {i}."));
+        validate::self_weight(name, self.self_weight_factor)?;
+        let mut node_loads = EntityStore::new();
+        for (id, l) in self.node_loads {
+            let id = NodeId(id);
+            let load = NodeLoad {
+                coord: from_coord(l.coord),
+                force: l.force,
+                moment: l.moment,
+            };
+            validate::node_load(name, id, &load, nodes)?;
+            if load.force != [0.0; 3] || load.moment != [0.0; 3] {
+                node_loads.set(id, Some(load));
             }
         }
-        for (&i, load) in &self.shell_loads {
-            if i >= shell_count {
-                return Err(format!("Load case '{name}' references missing shell {i}."));
-            }
-            if !load.uniform_kn_m2.iter().all(|v| v.is_finite()) {
-                return Err(format!("Load case '{name}' has a non-finite load on shell {i}."));
+        let mut frame_loads = EntityStore::new();
+        for (id, l) in self.frame_loads {
+            let id = FrameId(id);
+            let load = FrameLoad {
+                coord: from_coord(l.coord),
+                uniform: l.uniform,
+            };
+            validate::frame_load(name, id, &load, frames)?;
+            if load.uniform != [0.0; 3] {
+                frame_loads.set(id, Some(load));
             }
         }
-        let nodal_loads = self.nodal_loads.into_iter().map(|(i, l)| (i, NodalLoad {
-            coord: from_coord(l.coord),
-            force_kn: l.force_kn,
-            moment_kn_m: l.moment_kn_m,
-        })).filter(|(_, l)| !l.is_zero()).collect();
-        let frame_loads = self.frame_loads.into_iter().map(|(i, l)| (i, FrameLoad {
-            coord: from_coord(l.coord),
-            uniform_kn_m: l.uniform_kn_m,
-        })).filter(|(_, l)| !l.is_zero()).collect();
-        let shell_loads = self.shell_loads.into_iter().map(|(i, l)| (i, ShellLoad {
-            coord: from_coord(l.coord),
-            uniform_kn_m2: l.uniform_kn_m2,
-        })).filter(|(_, l)| !l.is_zero()).collect();
+        let mut shell_loads = EntityStore::new();
+        for (id, l) in self.shell_loads {
+            let id = ShellId(id);
+            let load = ShellLoad {
+                coord: from_coord(l.coord),
+                uniform: l.uniform,
+            };
+            validate::shell_load(name, id, &load, shells)?;
+            if load.uniform != [0.0; 3] {
+                shell_loads.set(id, Some(load));
+            }
+        }
         let kind = match self.kind {
             LoadCaseKindJson::Dead => LoadCaseKind::Dead,
             LoadCaseKindJson::Custom => LoadCaseKind::Custom,
         };
         Ok(LoadCase::new(
-            LoadCaseId(self.id), name.to_owned(), kind, self.self_weight_factor, nodal_loads, frame_loads,
+            LoadCaseId(self.id), name.to_owned(), kind, self.self_weight_factor, node_loads, frame_loads,
             shell_loads,
         ))
     }

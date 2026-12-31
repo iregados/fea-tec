@@ -2,7 +2,7 @@ use iced::{wgpu, widget::shader};
 
 use super::{
     Pipeline, STRIDE, deformed, extruded, frame_diagram, labels, shell_contour, shells,
-    loads::{FrameBatch, NodalBatch, ShellBatch},
+    loads::{FrameBatch, NodeBatch, ShellBatch},
     local_axes::LocalAxesBatch,
     restraints::RestraintBatch,
     selection::{SelectionFlags, instance_buffer},
@@ -22,7 +22,7 @@ impl shader::Pipeline for Pipeline {
         source.push_str(include_str!("../deformed.wgsl"));
         source.push_str(include_str!("../extruded.wgsl"));
         source.push_str(include_str!("../restraint.wgsl"));
-        source.push_str(include_str!("../nodal_load.wgsl"));
+        source.push_str(include_str!("../node_load.wgsl"));
         source.push_str(include_str!("../distributed_load.wgsl"));
         source.push_str(include_str!("../local_axis.wgsl"));
         source.push_str(include_str!("../labels.wgsl"));
@@ -151,7 +151,7 @@ impl shader::Pipeline for Pipeline {
             multiview: None,
             cache: None,
         });
-        let nodal = make_pipeline("nodal_load_vertex", "nodal_load_fragment", coverage, &[NodalBatch::LAYOUT]);
+        let node_load = make_pipeline("node_load_vertex", "node_load_fragment", coverage, &[NodeBatch::LAYOUT]);
         let distributed = make_pipeline("frame_load_vertex", "distributed_load_fragment", coverage, &[FrameBatch::LAYOUT]);
         let shell_load = make_pipeline("shell_load_vertex", "distributed_load_fragment", coverage, &[ShellBatch::LAYOUT]);
         let label_pipeline = build(
@@ -236,7 +236,7 @@ impl shader::Pipeline for Pipeline {
             frame_diagram: frame_diagram::Batch::new(device, bind(&frame_diagram), frame_diagram),
             restraints: RestraintBatch::new(device, bind(&restraint_pipeline), restraint_pipeline),
             local_axes: LocalAxesBatch::new(device, bind(&local_axes_pipeline), local_axes_pipeline),
-            nodal_loads: NodalBatch::new(device, bind(&nodal), nodal),
+            node_loads: NodeBatch::new(device, bind(&node_load), node_load),
             frame_loads: FrameBatch::new(device, bind(&distributed), distributed),
             shell_loads: ShellBatch::new(device, bind(&shell_load), shell_load),
             labels: labels::Batch::new(label_pipeline),
@@ -248,7 +248,8 @@ impl shader::Pipeline for Pipeline {
             pipeline,
             uniforms,
             uploaded: None,
-            revision: 0,
+            node_revision: 0,
+            frame_revision: (0, 0),
         }
     }
 }

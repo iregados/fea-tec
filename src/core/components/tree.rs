@@ -7,20 +7,20 @@ use super::scrollable;
 
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) struct TreeNode<'a, Id> {
+pub(crate) struct TreeNode<'a, Id, M = ()> {
     /// Omit the ID for read-only labels.
     pub id: Option<Id>,
     pub label: String,
     pub count: Option<usize>,
     /// Leaves have no disclosure control. Collapsed branches can omit their children.
     pub expanded: Option<bool>,
-    pub trailing: Option<Element<'a, ()>>,
+    pub trailing: Option<Element<'a, M>>,
     /// Flattened rows omitted before and after the rendered children.
     pub skipped: (usize, usize),
-    pub children: Vec<TreeNode<'a, Id>>,
+    pub children: Vec<TreeNode<'a, Id, M>>,
 }
 
-pub(crate) fn tree_action<'a>(glyph: &'a str, on_press: impl Fn() + 'a) -> Element<'a, ()> {
+pub(crate) fn tree_action<'a, M: Clone + 'a>(glyph: &'a str, on_press: impl Fn() -> M + 'a) -> Element<'a, M> {
     button(
         text(glyph)
             .size(typography::NORMAL)
@@ -36,33 +36,33 @@ pub(crate) fn tree_action<'a>(glyph: &'a str, on_press: impl Fn() + 'a) -> Eleme
     .into()
 }
 
-pub(crate) fn tree<'a, Id: Clone + 'a>(
-    nodes: Vec<TreeNode<'a, Id>>,
+pub(crate) fn tree<'a, Id: Clone + 'a, M: Clone + 'a>(
+    nodes: Vec<TreeNode<'a, Id, M>>,
     selected: impl Fn(&Id) -> bool,
-    on_select: impl Fn(&Id) + 'a,
-    on_toggle: impl Fn(Id) + 'a,
-    on_scroll: impl Fn(usize) + 'a,
-) -> Element<'a, ()> {
-    let on_select: Rc<dyn Fn(&Id) + 'a> = Rc::new(on_select);
-    let on_toggle: Rc<dyn Fn(Id) + 'a> = Rc::new(on_toggle);
+    on_select: impl Fn(&Id) -> M + 'a,
+    on_toggle: impl Fn(Id) -> M + 'a,
+    on_scroll: impl Fn(usize) -> M + 'a,
+) -> Element<'a, M> {
+    let on_select: Rc<dyn Fn(&Id) -> M + 'a> = Rc::new(on_select);
+    let on_toggle: Rc<dyn Fn(Id) -> M + 'a> = Rc::new(on_toggle);
     let mut rows = Vec::new();
     push_nodes(nodes, 0, &selected, &on_select, &on_toggle, &mut rows);
     scrollable(column(rows).width(Fill))
         .on_scroll(move |viewport| {
-            on_scroll((viewport.absolute_offset().y / sizes::TREE_ROW_HEIGHT) as usize);
+            on_scroll((viewport.absolute_offset().y / sizes::TREE_ROW_HEIGHT) as usize)
         })
         .width(Fill)
         .height(Fill)
         .into()
 }
 
-fn push_nodes<'a, Id: Clone + 'a>(
-    nodes: Vec<TreeNode<'a, Id>>,
+fn push_nodes<'a, Id: Clone + 'a, M: Clone + 'a>(
+    nodes: Vec<TreeNode<'a, Id, M>>,
     depth: usize,
     selected: &impl Fn(&Id) -> bool,
-    on_select: &Rc<dyn Fn(&Id) + 'a>,
-    on_toggle: &Rc<dyn Fn(Id) + 'a>,
-    rows: &mut Vec<Element<'a, ()>>,
+    on_select: &Rc<dyn Fn(&Id) -> M + 'a>,
+    on_toggle: &Rc<dyn Fn(Id) -> M + 'a>,
+    rows: &mut Vec<Element<'a, M>>,
 ) {
     for node in nodes {
         let is_selected = node.id.as_ref().is_some_and(selected);
@@ -109,7 +109,7 @@ fn push_nodes<'a, Id: Clone + 'a>(
             .clip(true);
 
         let entry = entry.push(label_content).width(Fill);
-        let item: Element<'a, ()> = if let Some(id) = node.id {
+        let item: Element<'a, M> = if let Some(id) = node.id {
             let node_select = Rc::clone(on_select);
             let toggle = node.expanded.map(|_| Rc::clone(on_toggle));
             button(entry)
@@ -119,9 +119,10 @@ fn push_nodes<'a, Id: Clone + 'a>(
                 .style(item_style(is_selected))
                 .on_press_with(move || {
                     if let Some(toggle) = &toggle {
-                        toggle(id.clone());
+                        toggle(id.clone())
+                    } else {
+                        node_select(&id)
                     }
-                    node_select(&id);
                 })
                 .into()
         } else {

@@ -2,34 +2,35 @@ use std::collections::BTreeMap;
 
 use iced::Element;
 
-use super::PropertiesSnapshot;
-use super::super::super::super::domain::common_shell_load_fields;
-use super::super::super::{DefinitionAction, ViewModel};
+use super::ModelState;
+use super::super::super::super::domain::shell;
+use super::super::super::{Message, ViewModel};
+use crate::core::DefinitionAction;
 use super::super::super::view_model::LoadEdits;
-use crate::models::load::{CoordSystem, LoadCase, LoadCaseId};
+use crate::models::load::{LoadCaseId, ShellLoad};
 
 pub(super) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    data: &PropertiesSnapshot,
-    active_case: &LoadCase,
+    data: &ModelState,
     edits: &BTreeMap<LoadCaseId, LoadEdits<3>>,
-    on_define: impl Fn(DefinitionAction) + Copy + 'a,
-) -> Element<'a, ()> {
+) -> Element<'a, Message> {
+    let loads = &data.assignments.loads;
+    let active_case = model.active_case(loads);
     let active = Some(active_case);
     super::load::view(
         model,
         super::load::LoadFormSpec {
             dark,
-            case_options: super::load::case_options(&data.loads),
+            case_options: super::load::case_options(loads),
             active_case: active,
-            base: common_shell_load_fields(&data.selected_shells, active),
+            base: shell::load_fields(&data.selection.shells, active),
             edits: edits.get(&active_case.id),
-            labels: CoordSystem::shell_labels,
+            labels: ShellLoad::labels,
             unit_hint: "Uniform area load [kN/m²]",
         },
-        move || on_define(DefinitionAction::AddLoad),
-        ViewModel::set_shell_coord,
-        ViewModel::edit_shell_load,
+        || Message::OpenDefinition(DefinitionAction::AddLoad),
+        Message::SetShellCoord,
+        Message::EditShellLoad,
     )
 }

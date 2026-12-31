@@ -1,6 +1,5 @@
 mod data {}
-mod domain;
+mod domain {}
 mod view;
 
-pub(crate) use domain::crosses_frame;
-pub(crate) use view::{Drag, ViewModel, ViewOptions, view};
+pub(crate) use view::{Drag, Message, ViewModel, view};

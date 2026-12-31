@@ -8,7 +8,7 @@ pub(crate) use frame_forces::frame_diagrams;
 pub(crate) use shell_forces::shell_contours;
 
 use crate::eng::fem_solver::api::Error;
-use crate::models::{ProjectSnapshot, deformed::DeformedShape, load::{LoadCase, LoadCaseId}};
+use crate::models::{ProjectSnapshot, output::deformed::DeformedShape, load::{LoadCase, LoadCaseId}};
 
 pub(crate) fn deformed_shape(result: &SolvedCase<'_>) -> Result<DeformedShape, Error> {
     Ok(DeformedShape {
@@ -32,14 +32,14 @@ impl<'a> SolvedCase<'a> {
         displacements: Vec<[f64; 6]>,
         shell_resultants: Vec<[f64; 8]>,
     ) -> Result<Self, &'static str> {
-        let case = model.loads.case(id).ok_or("Unknown result case.")?;
+        let case = model.loads.get(id).ok_or("Unknown result case.")?;
         if model.frames.is_empty() && model.shells.is_empty() {
             return Err("There are no elements to display.");
         }
         if displacements.len() != model.nodes.len() || displacements.iter().flatten().any(|v| !v.is_finite()) {
             return Err("Invalid nodal displacements.");
         }
-        if shell_resultants.len() != model.shell_corner_count()
+        if shell_resultants.len() != crate::core::domain::geometry::shell::corner_count(&model.shells)
             || shell_resultants.iter().flatten().any(|v| !v.is_finite())
         {
             return Err("Invalid shell resultants.");

@@ -6,14 +6,14 @@ use iced::{Element, Fill, Padding, border};
 use super::panel::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn button_group<'a, T: ToString + Clone + PartialEq + 'a>(
+pub(crate) fn button_group<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 'a>(
     items: impl IntoIterator<Item = T>,
     selected: Option<T>,
-    on_select: impl Fn(T) + 'a,
-) -> Element<'a, ()> {
+    on_select: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     let items: Vec<T> = items.into_iter().collect();
     let len = items.len();
-    let on_select: Rc<dyn Fn(T) + 'a> = Rc::new(on_select);
+    let on_select: Rc<dyn Fn(T) -> M + 'a> = Rc::new(on_select);
     let mut segments = Vec::with_capacity(len.saturating_mul(2));
 
     for (index, item) in items.into_iter().enumerate() {

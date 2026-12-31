@@ -1,19 +1,19 @@
 use iced::Element;
 
 use super::super::super::super::domain::format_field_value;
-use super::super::super::ViewModel;
+use super::super::super::{Message, ViewModel};
 use crate::core::components::{component_field, field, input};
 use crate::core::theme::sizes;
-use crate::models::geometry::Shell;
+use crate::models::geometry::{Shell, ShellId};
+use crate::models::utils::EntityStore;
 
 pub(super) fn view<'a>(
-    model: &'a ViewModel,
-    shells: &[usize],
-    geo_shells: &[Shell],
+    _model: &'a ViewModel,
+    shells: &[ShellId],
+    geo_shells: &EntityStore<ShellId, Shell>,
     angle_edit: Option<&String>,
-) -> Element<'a, ()> {
-    let base_angle = shells.first().and_then(|&i| geo_shells.get(i)).map(|s| s.angle_deg)
-        .filter(|&angle| shells.iter().all(|&i| geo_shells.get(i).is_some_and(|s| s.angle_deg == angle)));
+) -> Element<'a, Message> {
+    let base_angle = super::super::super::super::domain::shell::angle(shells, geo_shells);
     let (value, placeholder) = if let Some(edited) = angle_edit {
         (edited.clone(), "0")
     } else if let Some(v) = base_angle {
@@ -27,7 +27,7 @@ pub(super) fn view<'a>(
         component_field(
             "R3",
             sizes::AXIS_LABEL_WIDTH,
-            input(placeholder, &value).on_input(move |v| model.edit_shell_angle(v)),
+            input(placeholder, &value).on_input(Message::EditShellAngle),
         ),
     )
 }

@@ -1,15 +1,8 @@
-mod plan;
 mod view;
 
-pub(crate) use plan::{Division, plan_division};
-pub(super) use view::{ViewModel, divide_view};
-
-#[derive(Clone, Copy, PartialEq)]
-enum Method {
-    Distance,
-    Percent,
-    Parts,
-}
+use crate::core::domain::form_validate::transform::parse_division;
+pub(in crate::features::transform) use crate::core::domain::transform::{Division, divide::Method};
+pub(super) use view::{Message, ViewModel, divide_view};
 
 impl std::fmt::Display for Method {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -30,24 +23,6 @@ impl Method {
         }
     }
 
-    fn parse(self, input: &str) -> Result<Division, &'static str> {
-        let input = input.trim();
-        match self {
-            Self::Parts => input.parse::<u32>().ok()
-                .filter(|n| (2..=1000).contains(n))
-                .map(Division::Parts)
-                .ok_or("Enter a whole number of parts from 2 to 1000."),
-            Self::Distance => input.parse::<f64>().ok()
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .map(Division::Distance)
-                .ok_or("Enter a positive distance in metres."),
-            Self::Percent => input.strip_suffix('%').unwrap_or(input).trim().parse::<f64>().ok()
-                .filter(|v| *v > 0.0 && *v < 100.0)
-                .map(|v| Division::Fraction(v / 100.0))
-                .ok_or("Enter a percentage greater than 0 and less than 100."),
-        }
-    }
-
     fn preview_summary(
         self,
         input: &str,
@@ -57,7 +32,7 @@ impl Method {
         if frame_count == 0 {
             return None;
         }
-        let division = self.parse(input).ok()?;
+        let division = parse_division(self, input).ok()?;
         match (single_frame, division) {
             (Some((len, _)), Division::Parts(n)) => Some(format!(
                 "{n} segments of {:.3} m ({} new {})",

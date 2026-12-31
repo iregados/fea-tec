@@ -4,13 +4,13 @@ use iced::{Alignment, Element, Fill, border};
 use super::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn modal<'a>(
+pub(crate) fn modal<'a, M: Clone + 'a>(
     title: &'a str,
     size: (f32, f32),
-    body: impl Into<Element<'a, ()>>,
-    actions: impl Into<Element<'a, ()>>,
-    close: impl Fn() + 'a,
-) -> Element<'a, ()> {
+    body: impl Into<Element<'a, M>>,
+    actions: impl Into<Element<'a, M>>,
+    close: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
     let dismiss = button(text("×").size(sizes::WINDOW_GLYPH).center().width(Fill).height(Fill))
         .width(sizes::BUTTON_HEIGHT)
         .height(sizes::BUTTON_HEIGHT)
@@ -23,13 +23,13 @@ pub(crate) fn modal<'a>(
     modal_frame(title, size, body, dismiss, Some(actions.into()))
 }
 
-pub(crate) fn modal_frame<'a>(
+pub(crate) fn modal_frame<'a, M: 'a>(
     title: &'a str,
     size: (f32, f32),
-    body: impl Into<Element<'a, ()>>,
-    header_end: impl Into<Element<'a, ()>>,
-    actions: Option<Element<'a, ()>>,
-) -> Element<'a, ()> {
+    body: impl Into<Element<'a, M>>,
+    header_end: impl Into<Element<'a, M>>,
+    actions: Option<Element<'a, M>>,
+) -> Element<'a, M> {
     let header = row![
         text(title).size(typography::TITLE).style(colors::accent),
         space::horizontal(),

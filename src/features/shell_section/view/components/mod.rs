@@ -1,28 +1,27 @@
+
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Fill};
 
-use super::ViewModel;
+use super::{Message, ViewModel};
 use crate::core::components::{
     Icon, field, icon_button, input, list, list_delete, list_item, modal, scrollable, text_button,
 };
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::shell_section::ShellSectionLibrary;
 
 pub(crate) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    save: impl Fn(ShellSectionLibrary) -> Result<(), &'static str> + 'a,
-) -> Option<Element<'a, ()>> {
-    let state = model.session();
-    let session = state.as_ref()?;
+) -> Option<Element<'a, Message>> {
+    let session = model.session()?;
     let draft = session.selected.map(|i| &session.items[i]);
     let items = session.items.iter().enumerate().rev().map(|(index, item)| {
+        let id = item.id;
         list_item(
             item.name.clone(),
             session.selected == Some(index),
-            move || model.select(index),
+            move || Message::Select(index),
             Some(list_delete(dark, "Delete shell section", move || {
-                model.delete(index)
+                Message::Delete(index, id)
             })),
         )
     });
@@ -30,7 +29,7 @@ pub(crate) fn view<'a>(
         row![
             text("Shell sections").size(typography::SUBTITLE),
             space::horizontal(),
-            icon_button(dark, Icon::Add, "New shell section", false, || model.add()),
+            icon_button(dark, Icon::Add, "New shell section", false, || {}).map(|()| Message::Add),
         ]
         .align_y(Alignment::Center),
         list(items, "No shell sections yet"),
@@ -45,13 +44,13 @@ pub(crate) fn view<'a>(
                 "Section name",
                 input("", &item.name)
                     .id(super::NAME_FIELD)
-                    .on_input(|value| model.edit_name(value)),
+                    .on_input(Message::EditName),
             ))
             .push(field(
                 "Thickness [m]",
                 input("", &item.thickness)
                     .id(super::THICKNESS_FIELD)
-                    .on_input(|value| model.edit_thickness(value)),
+                    .on_input(Message::EditThickness),
             ));
         if item.existing {
             form = form.push(
@@ -62,11 +61,11 @@ pub(crate) fn view<'a>(
         }
     } else {
         form = form.push(
-            container(text_button("Add shell section").on_press_with(|| model.add()))
+            container(text_button("Add shell section").on_press(Message::Add))
                 .center_x(Fill),
         );
     }
-    if let Some(error) = session.error {
+    if let Some(error) = session.error.clone() {
         form = form.push(text(error).size(typography::SMALL).style(colors::error));
     }
     let title = if draft.is_some_and(|s| s.existing) {
@@ -81,7 +80,7 @@ pub(crate) fn view<'a>(
             sizes::SHELL_SECTION_DIALOG_HEIGHT,
         ),
         row![library, scrollable(form).width(Fill).height(Fill)].spacing(sizes::CONTROL_GAP),
-        text_button("Save").on_press_with(move || model.save(&save)),
-        || model.cancel(),
+        text_button("Save").on_press(Message::Save),
+        || Message::Cancel,
     ))
 }

@@ -9,20 +9,17 @@ use crate::core::theme::sizes;
 pub(crate) fn view<'a>(
     dark: bool,
     model: &'a ViewModel,
-    select: impl Fn(Tool) + Copy + 'a,
-) -> Element<'a, ()> {
-    let selected = model.selection().get();
+) -> Element<'a, Tool> {
+    let selected = model.selection();
     let tool = |kind: Tool, icon| {
-        tool_button(dark, kind.label(), icon, selected == Some(kind), move || {
-            select(kind);
-        })
+        tool_button(dark, kind.label(), icon, selected == Some(kind), || {}).map(move |()| kind)
     };
 
     let tools = column![
         tool(Tool::Node, Icon::Point),
         tool(Tool::Frame, Icon::Segment),
         tool(Tool::Shell, Icon::Shell),
-        tool_divider(sizes::BUTTON_HEIGHT, sizes::DIVIDER),
+        tool_divider(sizes::BUTTON_HEIGHT, sizes::DIVIDER).map(|()| Tool::Node),
         tool(Tool::Copy, Icon::Copy),
         tool(Tool::Move, Icon::Move),
         tool(Tool::Divide, Icon::Divide),

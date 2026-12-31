@@ -1,123 +1,126 @@
 use std::sync::Arc;
 
-use futures_signals::signal::{Mutable, ReadOnlyMutable};
-
-use super::super::domain;
+use crate::core::domain::selection;
 use crate::core::theme::sizes;
-use crate::models::geometry::{Draft, Geometry};
-use crate::models::selection::{Intent, Object, SelectionBox, SelectionModel};
+use crate::models::geometry::{FrameId, NodeId, ShellId};
+use crate::models::state::{GeometryState, ViewportState};
+use crate::models::selection::{Intent, Object};
+use crate::models::state::SelectionState;
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
-    start: Mutable<Option<[f32; 2]>>,
-    nodes: Mutable<Arc<Vec<usize>>>,
-    frames: Mutable<Arc<Vec<usize>>>,
-    shells: Mutable<Arc<Vec<usize>>>,
+    start: Option<[f32; 2]>,
+    nodes: Arc<Vec<NodeId>>,
+    frames: Arc<Vec<FrameId>>,
+    shells: Arc<Vec<ShellId>>,
 }
 
 impl ViewModel {
-    fn toggle(selected: &Mutable<Arc<Vec<usize>>>, index: usize) {
-        let mut indices = selected.lock_mut();
-        let indices = Arc::make_mut(&mut indices);
-        match indices.binary_search(&index) {
+    fn toggle<T: Ord + Copy>(selected: &mut Arc<Vec<T>>, id: T) {
+        let ids = Arc::make_mut(selected);
+        match ids.binary_search(&id) {
             Ok(at) => {
-                indices.remove(at);
+                ids.remove(at);
             }
-            Err(at) => indices.insert(at, index),
+            Err(at) => ids.insert(at, id),
         }
     }
 
-    pub(crate) fn cancel(&self) {
-        self.start.set_neq(None);
+    pub(crate) fn cancel(&mut self) {
+        self.start = None;
     }
 
-    pub(crate) fn select_only(&self, object: Object) -> bool {
+    pub(crate) fn select_only(&mut self, object: Object) -> bool {
         self.cancel();
-        let (selected, others, index) = match object {
-            Object::Node(i) => (&self.nodes, [&self.frames, &self.shells], i),
-            Object::Frame(i) => (&self.frames, [&self.nodes, &self.shells], i),
-            Object::Shell(i) => (&self.shells, [&self.nodes, &self.frames], i),
-        };
-        if selected.lock_ref().as_slice() == [index]
-            && others.iter().all(|items| items.lock_ref().is_empty())
-        {
+        match object {
+            Object::Node(id) => Self::select_single(&mut self.nodes, &mut self.frames, &mut self.shells, id),
+            Object::Frame(id) => Self::select_single(&mut self.frames, &mut self.nodes, &mut self.shells, id),
+            Object::Shell(id) => Self::select_single(&mut self.shells, &mut self.nodes, &mut self.frames, id),
+        }
+    }
+
+    fn select_single<T: PartialEq + Copy, A: PartialEq, B: PartialEq>(
+        selected: &mut Arc<Vec<T>>,
+        other_a: &mut Arc<Vec<A>>,
+        other_b: &mut Arc<Vec<B>>,
+        id: T,
+    ) -> bool {
+        if selected.as_slice() == [id] && other_a.is_empty() && other_b.is_empty() {
             return false;
         }
-        selected.set_neq(Arc::new(vec![index]));
-        for items in others {
-            items.set_neq(Arc::default());
-        }
+        *selected = Arc::new(vec![id]);
+        *other_a = Arc::default();
+        *other_b = Arc::default();
         true
     }
 
-    pub(crate) fn clear(&self) -> bool {
+    pub(crate) fn clear(&mut self) -> bool {
         self.cancel();
-        if self.nodes.lock_ref().is_empty() && self.frames.lock_ref().is_empty()
-            && self.shells.lock_ref().is_empty()
-        {
+        if self.nodes.is_empty() && self.frames.is_empty() && self.shells.is_empty() {
             return false;
         }
-        self.nodes.set_neq(Arc::default());
-        self.frames.set_neq(Arc::default());
-        self.shells.set_neq(Arc::default());
+        self.nodes = Arc::default();
+        self.frames = Arc::default();
+        self.shells = Arc::default();
         true
     }
 
-    pub(crate) fn model(&self, draft: ReadOnlyMutable<Draft>) -> SelectionModel {
-        SelectionModel {
-            draft,
-            start: self.start.read_only(),
-            nodes: self.nodes.read_only(),
-            frames: self.frames.read_only(),
-            shells: self.shells.read_only(),
+    pub(crate) fn selection_start(&self) -> Option<[f32; 2]> {
+        self.start
+    }
+
+    pub(crate) fn model(&self) -> SelectionState {
+        SelectionState {
+            nodes: Arc::clone(&self.nodes),
+            frames: Arc::clone(&self.frames),
+            shells: Arc::clone(&self.shells),
         }
     }
 
     /// Returns whether the selected objects changed.
     pub(crate) fn handle<P: Fn([f64; 3]) -> [f64; 2]>(
-        &self,
+        &mut self,
         intent: Intent,
-        draft: &Draft,
-        geometry: Geometry,
-        visible: crate::models::visibility::Visibility,
+        viewport: &ViewportState,
+        geometry: &GeometryState,
         projector: impl FnOnce() -> P,
-        crosses: impl Fn(SelectionBox, [f64; 2], [f64; 2]) -> bool,
     ) -> bool {
-        let current = self.start.get();
         match intent {
             Intent::Click => {
-                let Some(pick) = draft.cursor else { return false };
-                if let Some(start) = current {
-                    let area = SelectionBox { start, end: pick.screen };
-                    let (nodes, frames, shells) = domain::select(
-                        area, (visible, sizes::NODE_RADIUS), &geometry,
-                        (&self.nodes.lock_ref(), &self.frames.lock_ref(), &self.shells.lock_ref()),
-                        projector(), crosses,
+                let Some(cursor) = viewport.cursor else { return false };
+                if let Some(area) = viewport.selection_box() {
+                    let (nodes, frames, shells) = selection::select(
+                        area,
+                        (viewport.visibility, sizes::NODE_RADIUS),
+                        geometry,
+                        (&self.nodes, &self.frames, &self.shells),
+                        projector(),
+                        f64::from(sizes::FRAME_HALF_WIDTH),
                     );
-                    self.start.set(None);
-                    if self.nodes.lock_ref().as_slice() == nodes
-                        && self.frames.lock_ref().as_slice() == frames
-                        && self.shells.lock_ref().as_slice() == shells
+                    self.start = None;
+                    if self.nodes.as_slice() == nodes
+                        && self.frames.as_slice() == frames
+                        && self.shells.as_slice() == shells
                     {
                         return false;
                     }
-                    self.nodes.set_neq(Arc::new(nodes));
-                    self.frames.set_neq(Arc::new(frames));
-                    self.shells.set_neq(Arc::new(shells));
-                } else if let Some(node) = pick.node {
-                    Self::toggle(&self.nodes, node);
-                } else if let Some(frame) = pick.frame {
-                    Self::toggle(&self.frames, frame);
-                } else if let Some(shell) = pick.shell {
-                    Self::toggle(&self.shells, shell);
+                    self.nodes = Arc::new(nodes);
+                    self.frames = Arc::new(frames);
+                    self.shells = Arc::new(shells);
+                } else if let Some(node) = cursor.node {
+                    Self::toggle(&mut self.nodes, node);
+                } else if let Some(frame) = cursor.frame {
+                    Self::toggle(&mut self.frames, frame);
+                } else if let Some(shell) = cursor.shell {
+                    Self::toggle(&mut self.shells, shell);
                 } else {
-                    self.start.set(Some(pick.screen));
+                    self.start = Some(cursor.screen);
                     return false;
                 }
                 true
             }
             Intent::Cancel | Intent::Escape => {
-                if current.is_none() && matches!(intent, Intent::Escape) {
+                if matches!(intent, Intent::Escape) && self.start.is_none() {
                     self.clear()
                 } else {
                     self.cancel();
