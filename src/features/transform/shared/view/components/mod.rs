@@ -2,16 +2,14 @@ use iced::widget::{column, text};
 use iced::{Element, Fill};
 
 use super::{Message, ViewModel};
-use crate::features::transform::domain::{
-    Operation, TranslationMethod, selection_summary,
-};
+use crate::features::transform::domain::{TranslationMethod, selection_summary};
 use crate::core::components::{button_group, component_field, field, input, text_button};
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::state::SelectionState;
+use crate::app::state::SelectionState;
 
 pub(in crate::features::transform) fn translation_panel<'a>(
     model: &'a ViewModel,
-    op: Operation,
+    label: &'static str,
     selection: &SelectionState,
     preview: Option<[f64; 3]>,
     extra_field: Option<Element<'a, Message>>,
@@ -28,7 +26,7 @@ pub(in crate::features::transform) fn translation_panel<'a>(
     };
 
     let mut body = column![
-        text(op.label()).size(typography::SUBTITLE),
+        text(label).size(typography::SUBTITLE),
         text(selection_summary(nodes, frames, shells))
             .size(typography::SMALL)
             .style(colors::muted),
@@ -59,9 +57,9 @@ pub(in crate::features::transform) fn translation_panel<'a>(
     }
     match active_method {
         TranslationMethod::Delta => {
-            let mut action = text_button(op.label()).width(Fill);
+            let mut action = text_button(label).width(Fill);
             if has_selection {
-                action = action.on_press(Message::SubmitFields(op));
+                action = action.on_press(Message::SubmitFields);
             }
             body = body.push(action);
         }

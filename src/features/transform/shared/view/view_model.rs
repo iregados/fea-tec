@@ -1,14 +1,12 @@
 use crate::features::transform::divide;
-use crate::core::domain::form_validate::transform::displacement;
-use crate::core::domain::transform::{self, Translation};
-use crate::features::transform::domain::{Operation, TranslationMethod};
+use crate::features::transform::domain::TranslationMethod;
 
 #[derive(Clone)]
 pub(crate) enum Message {
     ChooseTranslationMethod(TranslationMethod),
     EditField(usize, String),
     EditCount(String),
-    SubmitFields(Operation),
+    SubmitFields,
     ChooseDivideMethod(divide::Method),
     EditDivision(String),
     SubmitDivide,
@@ -16,7 +14,7 @@ pub(crate) enum Message {
 
 pub(crate) struct Form {
     pub(in crate::features::transform) translation_method: TranslationMethod,
-    pub(in crate::features::transform) base: Option<[f64; 3]>,
+    pub(crate) base: Option<[f64; 3]>,
     pub(crate) fields: [String; 3],
     pub(crate) count: String,
     pub(in crate::features::transform) error: Option<&'static str>,
@@ -61,8 +59,8 @@ impl ViewModel {
         self.translation.error = None;
     }
 
-    pub(crate) fn is_picking(&self, has_selection: bool) -> bool {
-        has_selection && self.translation.translation_method == TranslationMethod::Points
+    pub(crate) fn is_picking(&self) -> bool {
+        self.translation.translation_method == TranslationMethod::Points
     }
 
     pub(crate) fn clear_base(&mut self) {
@@ -95,42 +93,13 @@ impl ViewModel {
         self.translation.error = None;
     }
 
-    pub(crate) fn preview(&self, point: Option<[f64; 3]>, has_selection: bool) -> Option<[f64; 3]> {
-        if !has_selection {
-            return None;
-        }
-        let delta = match self.translation.translation_method {
-            TranslationMethod::Delta => displacement(&self.translation.fields).ok()?,
-            TranslationMethod::Points => transform::between(self.translation.base?, point?),
-        };
-        (delta != [0.0; 3] && delta.iter().all(|&v| (v as f32).is_finite())).then_some(delta)
+    pub(crate) fn set_base(&mut self, point: [f64; 3]) {
+        self.translation.base = Some(point);
+        self.translation.error = None;
     }
 
-    pub(crate) fn pick(
-        &mut self,
-        op: Operation,
-        point: Option<[f64; 3]>,
-        apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
-    ) {
-        let Some(point) = point else {
-            self.translation.error = Some("Snap to a node, orbit the view or enter a displacement.");
-            return;
-        };
-        if let Some(base) = self.translation.base {
-            self.submit(op, Ok(transform::between(base, point)), apply);
-        } else {
-            self.translation.base = Some(point);
-            self.translation.error = None;
-        }
-    }
-
-    pub(crate) fn submit_fields(
-        &mut self,
-        op: Operation,
-        apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
-    ) {
-        let delta = displacement(&self.translation.fields);
-        self.submit(op, delta, apply);
+    pub(crate) fn set_error(&mut self, error: &'static str) {
+        self.translation.error = Some(error);
     }
 
     pub(crate) fn choose_divide_method(&mut self, method: divide::Method) {
@@ -146,16 +115,5 @@ impl ViewModel {
         apply: impl FnOnce(divide::Division) -> Result<(), &'static str>,
     ) {
         self.division.divide(apply);
-    }
-
-    fn submit(
-        &mut self,
-        op: Operation,
-        delta: Result<[f64; 3], &'static str>,
-        apply: impl FnOnce(Translation, [f64; 3]) -> Result<(), &'static str>,
-    ) {
-        let action = op.action(&self.translation.count);
-        let result = action.and_then(|action| apply(action, delta?));
-        self.translation.error = result.err();
     }
 }

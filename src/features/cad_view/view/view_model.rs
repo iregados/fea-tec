@@ -18,6 +18,7 @@ pub(crate) enum Message {
 #[derive(Default)]
 pub(crate) struct ViewModel {
     camera: Camera,
+    cursor: Option<ViewportCursor>,
     viewport: Cell<[f64; 2]>,
 }
 
@@ -28,6 +29,14 @@ impl ViewModel {
 
     pub(crate) fn set_camera(&mut self, camera: Camera) {
         self.camera = camera;
+    }
+
+    pub(crate) fn cursor(&self) -> Option<ViewportCursor> {
+        self.cursor
+    }
+
+    pub(crate) fn set_cursor(&mut self, cursor: Option<ViewportCursor>) {
+        self.cursor = cursor;
     }
 
     pub(super) fn viewport(&self) -> [f64; 2] {

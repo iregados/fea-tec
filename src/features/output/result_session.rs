@@ -3,19 +3,9 @@ use std::sync::Arc;
 
 use iced::Task;
 
+use crate::app::state::Output;
 use crate::eng::post_processor::SolvedCase;
 use crate::models::{ProjectSnapshot, load::{LoadCase, LoadCaseId}, utils::EntityStore};
-
-pub(crate) struct Output<V> {
-    pub(crate) case: LoadCaseId,
-    pub(crate) view: Arc<V>,
-}
-
-impl<V> Clone for Output<V> {
-    fn clone(&self) -> Self {
-        Self { case: self.case, view: Arc::clone(&self.view) }
-    }
-}
 
 pub(super) struct Session<Opt> {
     pub(super) selected: Option<LoadCaseId>,

@@ -4,7 +4,7 @@ use super::window_tasks::NativeWindow;
 pub(crate) use super::window_tasks::WindowAction;
 use super::{subscriptions, window_tasks};
 use crate::core::theme::sizes;
-use crate::models::state::WindowState;
+use crate::app::state::WindowState;
 pub(super) use crate::main_window::domain::PanelEdge;
 use crate::main_window::{
     LayoutStorage,

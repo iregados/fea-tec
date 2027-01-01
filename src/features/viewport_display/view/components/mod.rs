@@ -9,7 +9,7 @@ use super::super::domain::{NamedOption, Popover};
 use super::{Message, ViewModel};
 use crate::core::theme::sizes;
 use crate::models::load::{LoadCase, LoadCaseId};
-use crate::models::state::ViewportState;
+use crate::app::state::ViewportState;
 use crate::models::utils::EntityStore;
 
 pub(crate) fn view<'a>(

@@ -4,7 +4,7 @@ use iced::widget::{Space, column, container, row, space, text};
 use iced::{Element, Fill, Length::FillPortion, border};
 
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::state::ViewportState;
+use crate::app::state::ViewportState;
 
 pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
     let view = viewport

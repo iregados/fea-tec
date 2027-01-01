@@ -5,30 +5,19 @@ use crate::core::domain::geometry::rounded_position;
 use crate::core::domain::geometry::shell::corner_ids;
 use crate::core::domain::operation_validate::validate_translation;
 use crate::core::domain::validation::node::validate_position;
-use crate::models::edits::GeometryPatch;
+use crate::models::edits::ActionDelta;
 use crate::models::geometry::{Frame, FrameId, Node, NodeId, Shell, ShellId};
-use crate::models::state::{GeometryState, SelectionState};
+use crate::app::state::{AssignmentsState, GeometryState, SelectionState};
 use crate::models::utils::EntityStore;
 
-#[derive(Clone, Copy)]
-pub(crate) enum Translation {
-    Move,
-    Copy(u32),
-}
-
-pub(crate) enum TranslationPlan {
-    Move(EntityStore<NodeId, [f64; 3]>),
-    MoveMerge {
+pub(crate) enum MoveResult {
+    Repositioned(EntityStore<NodeId, [f64; 3]>),
+    Merged {
         nodes: Vec<NodeId>,
         frames: Vec<FrameId>,
         shells: Vec<ShellId>,
-        patch: GeometryPatch,
-    },
-    Copy {
-        // Source ID, new ID and the new object.
-        nodes: Vec<(NodeId, NodeId, Node)>,
-        frames: Vec<(FrameId, FrameId, Frame)>,
-        shells: Vec<(ShellId, ShellId, Shell)>,
+        positions: EntityStore<NodeId, [f64; 3]>,
+        moved: Box<ActionDelta>,
     },
 }
 
@@ -63,13 +52,34 @@ pub(in super::super) struct TranslationInput<'a> {
     delta: [f64; 3],
 }
 
-/// Include every selected frame endpoint and shell corner exactly once.
-pub(crate) fn plan_translation(
+/// Resolve moved nodes and any merges with stationary nodes.
+pub(crate) fn moved_elements(
     geometry: &GeometryState,
     selection: &SelectionState,
-    action: Translation,
     delta: [f64; 3],
-) -> Result<TranslationPlan, &'static str> {
+) -> Result<MoveResult, &'static str> {
+    let (input, ids) = translation_input(geometry, selection, delta)?;
+    r#move::plan(&input, &ids)
+}
+
+/// Collect copied geometry and assignments for the requested repetitions.
+pub(crate) fn copied_elements(
+    geometry: &GeometryState,
+    assignments: &AssignmentsState,
+    selection: &SelectionState,
+    delta: [f64; 3],
+    count: u32,
+) -> Result<ActionDelta, &'static str> {
+    let (input, ids) = translation_input(geometry, selection, delta)?;
+    Ok(*copy::copied_elements(&input, assignments, &ids, count)?)
+}
+
+/// Include every selected frame endpoint and shell corner exactly once.
+fn translation_input<'a>(
+    geometry: &'a GeometryState,
+    selection: &'a SelectionState,
+    delta: [f64; 3],
+) -> Result<(TranslationInput<'a>, BTreeSet<NodeId>), &'static str> {
     let input = TranslationInput {
         nodes: &geometry.nodes,
         frames: &geometry.frames,
@@ -89,10 +99,7 @@ pub(crate) fn plan_translation(
         let shell = input.shells.get(id).ok_or("Select an existing shell.")?;
         ids.extend(corner_ids(&shell.nodes));
     }
-    match action {
-        Translation::Move => r#move::plan(&input, &ids),
-        Translation::Copy(count) => copy::plan(&input, &ids, count),
-    }
+    Ok((input, ids))
 }
 
 impl TranslationInput<'_> {

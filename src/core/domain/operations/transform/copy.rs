@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::TranslationPlan;
-use super::util::{TranslationInput, map_corners, spatial};
+use super::util::{TranslationInput, capture_assignments, map_corners, spatial};
+use crate::app::state::AssignmentsState;
 use crate::core::domain::geometry;
 use crate::core::domain::operation_validate::copy;
 use crate::core::domain::validation::frame::ordered;
+use crate::models::edits::ActionDelta;
 use crate::models::geometry::NodeId;
 
-/// Plans translated copies of the selected geometry.
-pub(super) fn plan(
+/// Collect newly created geometry and its inherited assignments.
+pub(super) fn copied_elements(
     input: &TranslationInput<'_>,
+    assignments: &AssignmentsState,
     ids: &BTreeSet<NodeId>,
     count: u32,
-) -> Result<TranslationPlan, &'static str> {
+) -> Result<Box<ActionDelta>, &'static str> {
     let TranslationInput {
         nodes, frames, shells, selected_frames, selected_shells, ..
     } = *input;
@@ -83,9 +85,16 @@ pub(super) fn plan(
         }
     }
     copy::validate_additions(added_nodes.len(), added_frames.len(), added_shells.len())?;
-    Ok(TranslationPlan::Copy {
-        nodes: added_nodes,
-        frames: added_frames,
-        shells: added_shells,
-    })
+    let mut copied = Box::<ActionDelta>::default();
+    capture_assignments(
+        assignments,
+        &mut copied,
+        added_nodes.iter().map(|&(src, id, _)| (src, id)),
+        added_frames.iter().map(|&(src, id, _)| (src, id)),
+        added_shells.iter().map(|&(src, id, _)| (src, id)),
+    );
+    copied.nodes = added_nodes.into_iter().map(|(_, id, node)| (id, Some(node))).collect();
+    copied.frames = added_frames.into_iter().map(|(_, id, frame)| (id, Some(frame))).collect();
+    copied.shells = added_shells.into_iter().map(|(_, id, shell)| (id, Some(shell))).collect();
+    Ok(copied)
 }

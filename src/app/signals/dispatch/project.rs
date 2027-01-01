@@ -7,10 +7,7 @@ impl App {
     /// Start unlocking or report the result of a lock change.
     pub(super) fn dispatch_model_locker(&mut self, message: model_locker::Message) -> Task<Signal> {
         match message {
-            model_locker::Message::Unlock => {
-                self.clear_results();
-                self.locker.unlock().map(Signal::Locker)
-            }
+            model_locker::Message::Unlock => self.unlock_model().map(Signal::Locker),
             model_locker::Message::Restored(res) => {
                 if let Err(err) = self.locker.finish_restore(res) {
                     self.notifications.error(err);
@@ -31,7 +28,11 @@ impl App {
         match message {
             project_file::Message::Opened(result) => match self.project_file.finish_open(result) {
                 Ok(Some((path, snapshot, fingerprint))) => {
-                    self.apply_loaded_project(path, snapshot, fingerprint)
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("model.json");
+                    let notice = format!("Opened {name}");
+                    let restore = self.apply_loaded_project(path, snapshot, fingerprint);
+                    self.notifications.notify(notice);
+                    restore.map(Signal::Locker)
                 }
                 Ok(None) => Task::none(),
                 Err(err) => {

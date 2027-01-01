@@ -2,8 +2,8 @@ use iced::Element;
 
 use crate::app::{App, Signal};
 use crate::main_window;
-use crate::features::{properties_panel, transform};
-use crate::models::state::{ModelState, SettingsState};
+use crate::features::{action_toolbar::Tool, properties_panel, transform};
+use crate::app::state::{ModelState, SettingsState};
 
 pub(super) fn view(
     app: &App,
@@ -11,19 +11,19 @@ pub(super) fn view(
     state: ModelState,
     width: f32,
     creation: Option<properties_panel::Creation>,
-    operation: Option<transform::Operation>,
 ) -> Element<'_, Signal> {
     let dark = settings.dark;
     let preview = state.viewport.preview;
-    let selection = state.selection.clone();
-    let tool_form = operation
-        .map(|op| transform::view(&app.transform, op, &selection, preview).map(Signal::Transform))
-        .or_else(|| {
-            (app.tools.selection() == Some(super::Tool::Divide)).then(|| {
-                transform::divide_view(&app.transform, &state.geometry, &selection.frames)
-                    .map(Signal::Transform)
-            })
-        });
+    let selection = &state.selection;
+    let tool_form = match app.tools.selection() {
+        Some(Tool::Move) => Some(transform::move_view(&app.transform, selection, preview)),
+        Some(Tool::Copy) => Some(transform::copy_view(&app.transform, selection, preview)),
+        Some(Tool::Divide) => Some(transform::divide_view(
+            &app.transform, &state.geometry, &selection.frames,
+        )),
+        Some(Tool::Node | Tool::Frame | Tool::Shell) | None => None,
+    }
+    .map(|panel| panel.map(Signal::Transform));
     main_window::properties_panel(
         width,
         properties_panel::view(dark, &app.properties, creation, tool_form, state, Signal::Properties),

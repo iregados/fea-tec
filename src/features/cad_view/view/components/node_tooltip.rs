@@ -4,7 +4,7 @@ use iced::advanced::{Layout, Widget, layout, mouse, renderer, text, widget::Tree
 use iced::{Border, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, alignment};
 
 use crate::core::theme::{colors, sizes, typography};
-use crate::models::state::ModelState;
+use crate::app::state::ModelState;
 
 type Paragraph = <Renderer as text::Renderer>::Paragraph;
 

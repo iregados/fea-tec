@@ -1,98 +1,78 @@
-use crate::edit::{History, Target, history::Entry};
-use super::{node, frame, shell, restraint, load};
-use crate::core::domain::operation_validate::validate_shell_load_patch;
-use crate::core::domain::transform;
-use crate::models::properties::PropertyPatch;
-use crate::models::edits::PropertyDelta;
+use super::util::commit_element_changes;
+use crate::core::domain::{assignments, form_validate, geometry, load, transform};
+use crate::edit::{History, Target};
+use crate::models::edits::ActionDelta;
 use crate::models::geometry::{FrameId, NodeId, ShellId};
+use crate::models::properties::PropertyPatch;
 
-/// Commit one Save across all selected objects as a single history entry.
-pub(crate) fn apply_property_patch(
+/// Save all changed element properties and dependent geometry in one history entry.
+pub(crate) fn save_element_properties(
     model: &mut Target<'_>,
     history: &mut History,
     nodes: &[NodeId],
     frames: &[FrameId],
     shells: &[ShellId],
-    patch: PropertyPatch,
+    edits: PropertyPatch,
 ) -> Result<(), &'static str> {
-    if !patch.shell_loads.is_empty() {
-        validate_shell_load_patch(
-            shells,
-            &patch.shell_loads,
-            &model.geometry.shells,
-            &model.assignments.loads,
-        )?;
-    }
+    let mut prev = ActionDelta::default();
+    let mut next = ActionDelta::default();
+    let geometry = &model.geometry;
+    let assignments = &model.assignments;
 
-    let mut prev = PropertyDelta::default();
-    let mut next = PropertyDelta::default();
-    let positions = node::plan_nodes(model, nodes, &patch, &mut prev, &mut next)?;
-    let moved = transform::plan_move(model.geometry, positions)?;
-    frame::plan_frames(model, frames, &patch, &moved, &mut prev, &mut next)?;
-    shell::plan_shells(model, shells, &patch, &moved, &mut prev, &mut next)?;
-    restraint::capture_restraint_patch(model, nodes, &patch, &mut prev);
-    load::capture_load_patch(model, nodes, frames, shells, &patch, &mut prev);
+    let positions = form_validate::node::resolve_node_changes(
+        &geometry.nodes, nodes, &edits, |id, old, updated| {
+            prev.nodes.push((id, Some(old.clone())));
+            next.nodes.push((id, Some(updated)));
+        },
+    )?;
+    let moved = transform::plan_move(geometry, &positions)?;
+    geometry::frame::plan_frame_geometry_changes(
+        &geometry.nodes, &geometry.frames, frames, &edits, &positions, moved.frames,
+        |id, old, updated| {
+            prev.frames.push((id, Some(old.clone())));
+            next.frames.push((id, Some(updated)));
+        },
+    )?;
+    geometry::shell::resolve_shell_geometry_changes(
+        &geometry.nodes, &geometry.shells, shells, &edits, &positions, moved.shells,
+        |id, old, updated| {
+            prev.shells.push((id, Some(old.clone())));
+            next.shells.push((id, Some(updated)));
+        },
+    )?;
 
-    apply_geometry(model, &next);
-    restraint::apply_restraint_patch(model, nodes, &patch);
-    load::apply_loads(model, nodes, frames, shells, &patch);
+    assignments::resolve_frame_assignment_changes(
+        &assignments.frame_assignments, frames, &edits, |id, old, updated| {
+            prev.frame_properties.push((id, old.cloned()));
+            next.frame_properties.push((id, updated));
+        },
+    );
+    assignments::resolve_shell_assignment_changes(
+        &assignments.shell_assignments, shells, &edits, |id, old, updated| {
+            prev.shell_properties.push((id, old.cloned()));
+            next.shell_properties.push((id, updated));
+        },
+    );
+    assignments::restraint::resolve_restraint_changes(
+        &assignments.restraints, nodes, edits.restraint, |id, old, updated| {
+            prev.restraints.push((id, old));
+            next.restraints.push((id, updated));
+        },
+    );
 
-    restraint::capture_restraint_patch(model, nodes, &patch, &mut next);
-    load::capture_load_patch(model, nodes, frames, shells, &patch, &mut next);
+    let cases = &assignments.loads;
+    load::calculate_node_load_changes(
+        nodes, &geometry.nodes, &edits.node_loads, cases, &mut prev, &mut next,
+    )?;
+    load::calculate_frame_load_changes(
+        frames, &geometry.frames, &edits.frame_loads, cases, &mut prev, &mut next,
+    )?;
+    load::calculate_shell_load_changes(
+        shells, &geometry.shells, &edits.shell_loads, cases, &mut prev, &mut next,
+    )?;
 
     if prev != next {
-        history.record(Entry::from_pair(prev, next, apply_property_delta));
+        commit_element_changes(model, history, prev, next);
     }
     Ok(())
-}
-
-/// Apply changes to geometry and its property stores.
-fn apply_geometry(model: &mut Target<'_>, delta: &PropertyDelta) {
-    if !delta.nodes.is_empty() {
-        std::sync::Arc::make_mut(&mut model.geometry.nodes).apply_changes(&delta.nodes);
-    }
-    if !delta.frames.is_empty() {
-        std::sync::Arc::make_mut(&mut model.geometry.frames).apply_changes(&delta.frames);
-    }
-    if !delta.shells.is_empty() {
-        std::sync::Arc::make_mut(&mut model.geometry.shells).apply_changes(&delta.shells);
-    }
-    if !delta.frame_properties.is_empty() {
-        std::sync::Arc::make_mut(&mut model.assignments.frame_assignments).apply_changes(&delta.frame_properties);
-    }
-    if !delta.shell_properties.is_empty() {
-        std::sync::Arc::make_mut(&mut model.assignments.shell_assignments).apply_changes(&delta.shell_properties);
-    }
-}
-
-/// Restore geometry, restraints and loads for a history step.
-pub(super) fn apply_property_delta(model: &mut Target<'_>, delta: &PropertyDelta) {
-    apply_geometry(model, delta);
-    if !delta.restraints.is_empty() {
-        std::sync::Arc::make_mut(&mut model.assignments.restraints).apply_changes(&delta.restraints);
-    }
-    if !delta.node_loads.is_empty() {
-        let cases = std::sync::Arc::make_mut(&mut model.assignments.loads);
-        for &(case_id, node_id, value) in &delta.node_loads {
-            if let Some(case) = cases.get_mut(case_id) {
-                std::sync::Arc::make_mut(&mut case.node_loads).set(node_id, value);
-            }
-        }
-    }
-    if !delta.frame_loads.is_empty() {
-        let cases = std::sync::Arc::make_mut(&mut model.assignments.loads);
-        for &(case_id, frame_id, value) in &delta.frame_loads {
-            if let Some(case) = cases.get_mut(case_id) {
-                std::sync::Arc::make_mut(&mut case.frame_loads).set(frame_id, value);
-            }
-        }
-    }
-    if !delta.shell_loads.is_empty() {
-        let cases = std::sync::Arc::make_mut(&mut model.assignments.loads);
-        for &(case_id, shell_id, value) in &delta.shell_loads {
-            if let Some(case) = cases.get_mut(case_id) {
-                std::sync::Arc::make_mut(&mut case.shell_loads).set(shell_id, value);
-            }
-        }
-    }
 }

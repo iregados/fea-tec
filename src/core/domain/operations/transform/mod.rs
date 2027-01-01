@@ -5,4 +5,6 @@ mod util;
 
 pub(crate) use divide::{Division, plan_division};
 pub(crate) use r#move::plan_move;
-pub(crate) use util::{Translation, TranslationPlan, between, plan_translation};
+pub(crate) use util::{
+    MoveResult, between, capture_assignments, copied_elements, moved_elements,
+};

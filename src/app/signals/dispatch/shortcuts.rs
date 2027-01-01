@@ -1,6 +1,7 @@
 use iced::{Task, widget::operation};
 
-use crate::app::{App, Signal, shortcuts::Shortcut};
+use crate::app::{App, Signal, shortcuts::{Action, Shortcut}};
+use crate::features::app_bar;
 
 impl App {
     /// Dispatch keyboard actions and focus changes when no modal blocks them.
@@ -12,6 +13,35 @@ impl App {
             Shortcut::Action(action) => self.handle_shortcut(action),
             Shortcut::Next => self.focus_next_or_modal(false),
             Shortcut::Previous => self.focus_next_or_modal(true),
+        }
+    }
+
+    /// Route a shortcut when the active editor permits it.
+    fn handle_shortcut(&mut self, action: Action) -> Task<Signal> {
+        if self.has_definition_modal() {
+            return Task::none();
+        }
+        match action {
+            Action::Open => self.handle_file_action(app_bar::FileAction::Open).map(Signal::ProjectFile),
+            Action::Save => self.handle_file_action(app_bar::FileAction::Save).map(Signal::ProjectFile),
+            Action::SaveAs => self.handle_file_action(app_bar::FileAction::SaveAs).map(Signal::ProjectFile),
+            Action::Run => {
+                self.open_dialog(app_bar::Dialog::Run);
+                Task::none()
+            }
+            Action::Undo if self.allow_edit() => {
+                self.undo();
+                Task::none()
+            }
+            Action::Delete if self.allow_edit() => {
+                self.delete_selection();
+                Task::none()
+            }
+            Action::Undo | Action::Delete => Task::none(),
+            Action::SelectTool(tool) => {
+                self.select_tool(tool);
+                Task::none()
+            }
         }
     }
 

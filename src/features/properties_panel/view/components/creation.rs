@@ -7,7 +7,7 @@ use crate::core::DefinitionAction;
 use crate::core::components::{field, input, text_button};
 use crate::core::theme::{colors, sizes, typography};
 use crate::models::geometry::{NodeId, PendingFrame, PendingNode, PendingShell};
-use crate::models::state::Nodes;
+use crate::app::state::Nodes;
 use crate::models::definitions::material::MaterialId;
 use crate::models::definitions::frame_section::FrameSectionId;
 

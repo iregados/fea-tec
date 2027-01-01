@@ -38,15 +38,13 @@ pub(crate) fn view<'a>(
     let selected = session.selected.map(|index| &session.items[index]);
     let editor: Element<'a, Message> = match selected {
         Some(item) if !protected(item) => {
-            let mut form = column![
+            column![
                 text("Load name").size(typography::NORMAL),
                 input("", &item.name).id(super::NAME_FIELD).on_input(Message::Edit),
             ]
-            .spacing(sizes::FIELD_GAP);
-            if let Some(error) = session.error {
-                form = form.push(text(error).size(typography::SMALL).style(colors::error));
-            }
-            form.width(Fill).into()
+            .spacing(sizes::FIELD_GAP)
+            .width(Fill)
+            .into()
         }
         _ => {
             let hint = if selected.is_some() {
@@ -60,10 +58,14 @@ pub(crate) fn view<'a>(
             ].spacing(sizes::FIELD_GAP).align_x(Alignment::Center)).center(Fill).into()
         }
     };
+    let mut form = column![editor].spacing(sizes::FIELD_GAP).width(Fill);
+    if let Some(error) = session.error {
+        form = form.push(text(error).size(typography::SMALL).style(colors::error));
+    }
     Some(modal(
         "Load names",
         (sizes::LOAD_DIALOG_WIDTH, sizes::LOAD_DIALOG_HEIGHT),
-        row![library, editor].spacing(sizes::CONTROL_GAP),
+        row![library, form].spacing(sizes::CONTROL_GAP),
         text_button("Save").on_press(Message::Save),
         || Message::Cancel,
     ))

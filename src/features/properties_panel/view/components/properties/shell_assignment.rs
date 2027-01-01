@@ -9,7 +9,7 @@ use super::{Message, ModelState, ViewModel};
 use crate::core::DefinitionAction;
 use crate::core::components::{accordion, field, input};
 use crate::core::theme::sizes;
-use crate::models::state::GeometryState;
+use crate::app::state::GeometryState;
 
 pub(super) fn view<'a>(
     dark: bool,

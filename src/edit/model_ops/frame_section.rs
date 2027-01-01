@@ -1,19 +1,17 @@
-use super::store_diff::diff_stores;
-use crate::edit::{History, Target};
-use crate::edit::history::Entry;
+use std::sync::Arc;
+
+use super::util::diff_stores;
 use crate::core::domain::operation_validate::delete;
+use crate::edit::{History, Target, history::Entry};
 use crate::models::definitions::frame_section::{FrameSection, FrameSectionId};
 use crate::models::utils::EntityStore;
 
-/// Check references before deleting definitions.
+/// Check references before deleting a frame section.
 pub(crate) fn validate_frame_section_delete(
-    assignments: &crate::models::state::AssignmentsState,
-    removed: impl Fn(FrameSectionId) -> bool,
+    assignments: &crate::app::state::AssignmentsState,
+    id: FrameSectionId,
 ) -> Result<(), String> {
-    delete::validate_frame_section_delete(
-        &assignments.frame_assignments,
-        removed,
-    )
+    delete::validate_frame_section_delete(&assignments.frame_assignments, id)
 }
 
 /// Replace changed definitions and record their previous values.
@@ -22,16 +20,14 @@ pub(crate) fn commit_frame_sections(
     history: &mut History,
     items: EntityStore<FrameSectionId, FrameSection>,
 ) -> Result<(), String> {
-    if *model.definitions.frame_sections == items {
+    let (prev, next) = diff_stores(&model.definitions.frame_sections, &items);
+    if next.is_empty() {
         return Ok(());
     }
-    let (prev, next) = diff_stores(&model.definitions.frame_sections, &items);
-    if next.iter().any(|(_, value)| value.is_none()) {
-        validate_frame_section_delete(model.assignments, |id| !items.contains(id))?;
-    }
-    model.definitions.frame_sections = std::sync::Arc::new(items);
+    delete::validate_frame_section_changes(&model.assignments.frame_assignments, &items, &next)?;
+    model.definitions.frame_sections = Arc::new(items);
     history.record(Entry::from_pair(prev, next, |model, changes| {
-        std::sync::Arc::make_mut(&mut model.definitions.frame_sections).apply_changes(changes);
+        Arc::make_mut(&mut model.definitions.frame_sections).apply_changes(changes);
     }));
     Ok(())
 }

@@ -6,7 +6,7 @@ impl App {
     pub(super) fn dispatch_cad_view(&mut self, message: cad_view::Message) {
         match message {
             cad_view::Message::Camera(camera) => self.cad.set_camera(camera),
-            cad_view::Message::Cursor(cursor) => self.track(cursor),
+            cad_view::Message::Cursor(cursor) => self.cad.set_cursor(cursor),
             cad_view::Message::Select(intent) => {
                 let escape = matches!(intent, crate::models::selection::Intent::Escape);
                 if escape && self.run_form.started().is_some() {
@@ -21,7 +21,7 @@ impl App {
                     || projector,
                 );
                 if escape {
-                    self.close_modals();
+                    self.close_modals_and_cancel_interactions();
                 }
                 if changed {
                     self.properties.selection_changed();
@@ -30,43 +30,26 @@ impl App {
                 }
             }
             cad_view::Message::Place => {
-                let operation = self.operation();
-                let has_selection = !self.selection.model().is_empty();
-                let picking = operation.is_some() && self.transform.is_picking(has_selection);
-                if picking && let Some(op) = operation {
-                    let point = self.cursor_point();
-                    let mut tr = std::mem::take(&mut self.transform);
-                    tr.pick(op, point, |action, delta| self.apply_transform(action, delta));
-                    self.transform = tr;
-                } else if let Some(tool) = self.tools.selection() {
-                    let creation = match tool {
-                        Tool::Node => {
-                            Some(properties_panel::Creation::Node)
+                match self.tools.selection() {
+                    Some(Tool::Move | Tool::Copy) => {
+                        if self.transform.is_picking() && !self.selection.model().is_empty() {
+                            self.pick_transform_point();
                         }
-                        Tool::Frame => {
-                            Some(properties_panel::Creation::Frame)
-                        }
-                        Tool::Shell => {
-                            Some(properties_panel::Creation::Shell)
-                        }
-                        _ => None,
-                    };
-                    if let Some(kind) = creation {
-                        self.place_geometry(kind);
                     }
+                    Some(Tool::Node) => self.place_geometry(properties_panel::Creation::Node),
+                    Some(Tool::Frame) => self.place_geometry(properties_panel::Creation::Frame),
+                    Some(Tool::Shell) => self.place_geometry(properties_panel::Creation::Shell),
+                    Some(Tool::Divide) | None => {}
                 }
             }
             cad_view::Message::CancelPlace => {
-                let operation = self.operation();
-                let has_selection = !self.selection.model().is_empty();
-                let picking = operation.is_some() && self.transform.is_picking(has_selection);
-                if picking {
+                if self.is_translating() && self.transform.is_picking() && !self.selection.model().is_empty() {
                     self.transform.clear_base();
                 } else {
                     self.cancel_creation();
                 }
             }
-            cad_view::Message::CloseModals => self.close_modals(),
+            cad_view::Message::CloseModals => self.close_modals_and_cancel_interactions(),
         }
     }
 }

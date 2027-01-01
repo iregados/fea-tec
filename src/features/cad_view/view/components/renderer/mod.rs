@@ -16,7 +16,7 @@ use iced::{Rectangle, wgpu, widget::shader};
 
 use super::super::Camera;
 use crate::core::theme::sizes;
-use crate::models::state::{ModelState, SelectionBox};
+use crate::app::state::{ModelState, SelectionBox};
 use crate::models::viewport::{LoadKind, Visibility};
 use loads::{FrameBatch, NodeBatch, PrepareContext, ShellBatch};
 use local_axes::LocalAxesBatch;
@@ -143,7 +143,7 @@ impl shader::Primitive for Viewport {
         bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
-        let area = self.state.viewport.selection_box();
+        let area = self.state.viewport.selection_box;
         let data = self.uniforms(bounds, viewport.scale_factor(), area);
         if pipeline.uploaded != Some(data) {
             queue.write_buffer(&pipeline.uniforms, 0, data.map(u32::to_ne_bytes).as_flattened());

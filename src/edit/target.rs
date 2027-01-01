@@ -1,4 +1,4 @@
-use crate::models::state::{AssignmentsState, DefinitionsState, GeometryState};
+use crate::app::state::{AssignmentsState, DefinitionsState, GeometryState};
 
 /// Borrow the live engineering stores for one edit or replay.
 pub(crate) struct Target<'a> {

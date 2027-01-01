@@ -4,7 +4,7 @@ use crate::core::domain::output::forces::{frame_force, shell_force};
 use crate::models::output::deformed::DeformedView;
 use crate::models::output::forces::frame_force::FrameForceView;
 use crate::models::output::forces::shell_force::ShellForceView;
-use crate::models::state::ModelState;
+use crate::app::state::ModelState;
 use crate::models::viewport::{ElementReadout, ViewportCaption};
 
 pub(in super::super) fn caption(state: &ModelState) -> Option<ViewportCaption> {

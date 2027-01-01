@@ -1,5 +1,10 @@
+use std::collections::HashSet;
+
 use super::util;
-use crate::models::geometry::{Axes, EntityStore, Frame, FrameId, GLOBAL_AXES, NodeId};
+use crate::core::domain::{form_validate, operation_validate::delete};
+use crate::models::edits::Changes;
+use crate::models::geometry::{Axes, EntityStore, Frame, FrameId, GLOBAL_AXES, Node, NodeId};
+use crate::models::properties::PropertyPatch;
 
 pub(crate) fn default_label(frames: &EntityStore<FrameId, Frame>) -> String {
     util::default_label(frames.values().map(|frame| frame.label.as_str()))
@@ -23,6 +28,55 @@ pub(crate) fn frame(
     };
     let local_axes = orient_frame(start, end, roll_deg)?;
     Ok(Frame { label, nodes, roll_deg, local_axes })
+}
+
+/// Combine explicit frame edits with axes affected by node movement.
+pub(crate) fn plan_frame_geometry_changes(
+    nodes: &EntityStore<NodeId, Node>,
+    frames: &EntityStore<FrameId, Frame>,
+    selected: &[FrameId],
+    patch: &PropertyPatch,
+    positions: &EntityStore<NodeId, [f64; 3]>,
+    moved: Changes<FrameId, Frame>,
+    mut capture: impl FnMut(FrameId, &Frame, Frame),
+) -> Result<(), &'static str> {
+    let edited = if patch.label.is_some() || patch.frame_axes.is_some() {
+        selected
+    } else {
+        &[]
+    };
+    let (invert, roll) = patch.frame_axes.unwrap_or_default();
+    for &id in edited {
+        let old = frames.get(id).ok_or("Select an existing frame.")?;
+        let label = match &patch.label {
+            Some(value) => form_validate::frame::validate_label(id, value, frames)?,
+            None => old.label.clone(),
+        };
+        let [a, b] = old.nodes;
+        let ends = if invert { [b, a] } else { [a, b] };
+        let resolve = |node_id| {
+            positions
+                .get(node_id)
+                .copied()
+                .or_else(|| nodes.get(node_id).map(|n| n.position))
+        };
+        let updated = frame(label, ends, roll.unwrap_or(old.roll_deg), resolve)?;
+        if updated != *old {
+            capture(id, old, updated);
+        }
+    }
+    if !moved.is_empty() {
+        let edited: HashSet<_> = edited.iter().copied().collect();
+        for (id, updated) in moved {
+            if edited.contains(&id) {
+                continue;
+            }
+            let old = frames.get(id).ok_or("Select an existing frame.")?;
+            let updated = delete::validate_frame_retained(updated)?;
+            capture(id, old, updated);
+        }
+    }
+    Ok(())
 }
 
 /// Computes frame axes from endpoint order and roll.

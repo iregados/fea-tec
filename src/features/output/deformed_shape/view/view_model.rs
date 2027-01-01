@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use iced::Task;
 
 use crate::core::domain::output::deformed::display_scale;
-use crate::features::output::result_session::{Output, ReadCase, ResultSession, State};
+use crate::app::state::Output;
+use crate::features::output::result_session::{ReadCase, ResultSession, State};
 use crate::core::theme::sizes::DEFORMATION_RATIO;
 use crate::eng::post_processor;
 use crate::models::{ProjectSnapshot, output::deformed::DeformedView, load::{LoadCase, LoadCaseId}, utils::EntityStore};

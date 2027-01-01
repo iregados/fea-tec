@@ -1,5 +1,6 @@
 use iced::Task;
 
+use crate::app::state::OverlayState;
 use crate::app::{App, Signal};
 use crate::app::signals::signal::OutputResult;
 use crate::features::output::{deformed_shape, frame_diagram, shell_diagram};
@@ -13,12 +14,7 @@ impl App {
                 Task::none()
             }
             deformed_shape::Message::Show => {
-                let snapshot = self
-                    .project_file
-                    .saved_path()
-                    .map(|p| (p, self.snapshot_project()));
-                self.deformed_shape
-                    .show(|| snapshot)
+                self.request_deformed_shape()
                     .map(|(id, res)| Signal::OutputLoaded(OutputResult::Deformed(id, res)))
             }
             deformed_shape::Message::Close => {
@@ -40,12 +36,7 @@ impl App {
                 Task::none()
             }
             frame_diagram::Message::Show => {
-                let snapshot = self
-                    .project_file
-                    .saved_path()
-                    .map(|p| (p, self.snapshot_project()));
-                self.frame_diagram
-                    .show(|| snapshot)
+                self.request_frame_diagram()
                     .map(|(id, res)| Signal::OutputLoaded(OutputResult::Frame(id, res)))
             }
             frame_diagram::Message::Close => {
@@ -53,13 +44,7 @@ impl App {
                 Task::none()
             }
             frame_diagram::Message::SwitchToShell => {
-                let selected = self.frame_diagram.selected_case();
-                self.frame_diagram.close();
-                self.shell_diagram.open(
-                    &self.assignments.loads,
-                    self.overlays.current().shell_diagram(),
-                    selected,
-                );
+                self.switch_to_shell_diagram();
                 Task::none()
             }
         }
@@ -77,12 +62,7 @@ impl App {
                 Task::none()
             }
             shell_diagram::Message::Show => {
-                let snapshot = self
-                    .project_file
-                    .saved_path()
-                    .map(|p| (p, self.snapshot_project()));
-                self.shell_diagram
-                    .show(|| snapshot)
+                self.request_shell_diagram()
                     .map(|(id, res)| Signal::OutputLoaded(OutputResult::Shell(id, res)))
             }
             shell_diagram::Message::Close => {
@@ -90,13 +70,7 @@ impl App {
                 Task::none()
             }
             shell_diagram::Message::SwitchToFrame => {
-                let selected = self.shell_diagram.selected_case();
-                self.shell_diagram.close();
-                self.frame_diagram.open(
-                    &self.assignments.loads,
-                    self.overlays.current().frame_diagram(),
-                    selected,
-                );
+                self.switch_to_frame_diagram();
                 Task::none()
             }
         }
@@ -107,17 +81,17 @@ impl App {
         match result {
             OutputResult::Deformed(id, res) => {
                 if let Some(output) = self.deformed_shape.finish(id, res) {
-                    self.overlays.deformed(output);
+                    self.overlay = OverlayState::Deformed(output);
                 }
             }
             OutputResult::Frame(id, res) => {
                 if let Some(output) = self.frame_diagram.finish(id, res) {
-                    self.overlays.frame_diagram(output);
+                    self.overlay = OverlayState::FrameDiagram(output);
                 }
             }
             OutputResult::Shell(id, res) => {
                 if let Some(output) = self.shell_diagram.finish(id, res) {
-                    self.overlays.shell_diagram(output);
+                    self.overlay = OverlayState::ShellDiagram(output);
                 }
             }
         }

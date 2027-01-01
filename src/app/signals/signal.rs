@@ -1,7 +1,8 @@
 use iced::theme::Mode;
 
 use crate::app::shortcuts::Shortcut;
-use crate::features::output::{Output, deformed_shape, frame_diagram, shell_diagram};
+use crate::app::state::Output;
+use crate::features::output::{deformed_shape, frame_diagram, shell_diagram};
 use crate::features::{action_toolbar::Tool, app_bar, cad_view, frame_section, load, material, model_locker, project_file, properties_panel, run_modal, shell_section, transform, tree_panel, viewport_display};
 use crate::main_window;
 use crate::models::output::{

@@ -3,7 +3,7 @@ use iced::Element;
 use crate::app::{App, Signal};
 use crate::main_window;
 use crate::features::{app_bar, model_locker, top_system_bar};
-use crate::models::state::SettingsState;
+use crate::app::state::SettingsState;
 
 pub(super) fn view(app: &App, settings: SettingsState, post: Option<(bool, bool)>) -> Element<'_, Signal> {
     let dark = settings.dark;

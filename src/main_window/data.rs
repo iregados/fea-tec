@@ -2,7 +2,7 @@ use std::{env, fs, io, path::PathBuf};
 
 use super::domain::Layout;
 use crate::core::theme::sizes;
-use crate::models::state::WindowState;
+use crate::app::state::WindowState;
 
 #[derive(Clone, Copy)]
 pub(crate) struct LayoutStorage {

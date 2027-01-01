@@ -3,6 +3,11 @@ use std::collections::HashSet;
 
 use crate::models::geometry::{EntityStore, Frame, FrameId, NodeId, Shell, ShellId};
 
+/// Reject a move that would remove a frame.
+pub(in crate::core::domain) fn validate_frame_retained(frame: Option<Frame>) -> Result<Frame, &'static str> {
+    frame.ok_or("A move cannot remove a frame.")
+}
+
 /// Keeps only selected nodes unused by surviving frames and shells.
 pub(crate) fn removable_nodes(
     nodes: &[NodeId],

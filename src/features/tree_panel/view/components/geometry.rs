@@ -6,7 +6,7 @@ use super::{
     Branch, EntityStore, NodeId, Object, Objects, Restraint, Row, ViewModel, branch, detail,
     group,
 };
-use crate::models::state::ModelState;
+use crate::app::state::ModelState;
 
 // The range starts in flattened row coordinates. Each expanded object
 // converts part of it to object indices, retaining partially visible details.

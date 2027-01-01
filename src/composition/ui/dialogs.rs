@@ -1,7 +1,7 @@
 use iced::Element;
 
 use crate::app::{App, Signal};
-use crate::models::state::{LoadsState, SettingsState};
+use crate::app::state::{LoadsState, SettingsState};
 use crate::features::output::{deformed_shape, frame_diagram, shell_diagram};
 use crate::features::{frame_section, load, material, run_modal, run_report, shell_section};
 

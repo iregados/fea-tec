@@ -15,7 +15,6 @@ pub(crate) struct PropertyPatch {
     pub(crate) node_axes: [Option<f64>; 3],
     pub(crate) frame_material: Option<MaterialId>,
     pub(crate) frame_section: Option<FrameSectionId>,
-    // Outer None preserves each selected shell's value. Some(None) clears it.
     pub(crate) shell_material: Option<Option<MaterialId>>,
     pub(crate) shell_section: Option<Option<ShellSectionId>>,
     pub(crate) shell_angle: Option<f64>,

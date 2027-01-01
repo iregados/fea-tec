@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::TranslationPlan;
+use super::super::MoveResult;
 use super::super::util::{TranslationInput, spatial};
 use super::merge::plan_move_merge;
 use crate::models::geometry::NodeId;
@@ -10,7 +10,7 @@ use crate::models::utils::EntityStore;
 pub(in super::super) fn plan(
     input: &TranslationInput<'_>,
     ids: &BTreeSet<NodeId>,
-) -> Result<TranslationPlan, &'static str> {
+) -> Result<MoveResult, &'static str> {
     let nodes = input.nodes;
     let stationary = spatial::from_nodes(nodes.iter().filter(|(id, _)| !ids.contains(id)));
     let mut positions = EntityStore::new();
@@ -24,7 +24,7 @@ pub(in super::super) fn plan(
         }
     }
     if merges.is_empty() {
-        Ok(TranslationPlan::Move(positions))
+        Ok(MoveResult::Repositioned(positions))
     } else {
         plan_move_merge(input, positions, &merges)
     }

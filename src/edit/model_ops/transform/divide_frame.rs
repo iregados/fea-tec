@@ -1,5 +1,5 @@
+use crate::edit::model_ops::util::{commit_element_changes, removal_values};
 use crate::edit::{History, Target};
-use crate::models::edits::PropertyDelta;
 use crate::core::domain::transform;
 
 /// Divides selected frames and copies their properties and loads to each new segment.
@@ -10,31 +10,26 @@ pub(crate) fn divide_frames(
     division: transform::Division,
 ) -> Result<(), &'static str> {
     let geometry = &model.geometry;
-    let plan = transform::plan_division(
+    let mut copies = Vec::new();
+    let mut next = transform::plan_division(
         &geometry.nodes,
         &geometry.frames,
         selected,
         division,
+        &mut copies,
     )?;
-    let mut next = PropertyDelta::default();
-    super::copy::capture_assignments(
-        model,
+    transform::capture_assignments(
+        model.assignments,
         &mut next,
         std::iter::empty(),
-        plan.frames.iter().map(|&(src, id, _)| (src, id)),
+        copies.into_iter(),
         std::iter::empty(),
     );
-    next.nodes = plan.nodes.into_iter().map(|(id, n)| (id, Some(n))).collect();
-    next.frames = plan.frames.into_iter().map(|(_, id, f)| (id, Some(f))).collect();
-    let mut prev = next.removals();
-    {
-        let frames = &geometry.frames;
-        for (id, shortened) in plan.shortened {
-            let original = frames.get(id).ok_or("Select an existing frame.")?;
-            prev.frames.push((id, Some(original.clone())));
-            next.frames.push((id, Some(shortened)));
-        }
+    let mut prev = removal_values(&next);
+    // Only the shortened segments reuse existing frame IDs.
+    for (id, value) in &mut prev.frames {
+        *value = geometry.frames.get(*id).cloned();
     }
-    super::changes::commit_geometry(model, history, prev, next);
+    commit_element_changes(model, history, prev, next);
     Ok(())
 }

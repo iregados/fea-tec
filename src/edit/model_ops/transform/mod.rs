@@ -1,8 +1,9 @@
-mod changes;
 mod copy;
 mod divide_frame;
 mod r#move;
-mod merge;
+mod validation;
 
-pub(crate) use changes::{apply_transform, delete_selection};
+pub(crate) use copy::copy_selection;
 pub(crate) use divide_frame::divide_frames;
+pub(crate) use r#move::move_selection;
+pub(crate) use validation::{copy_count, displacement, point_displacement};

@@ -73,7 +73,7 @@ impl Camera {
             return node;
         }
         // Only check frame hover after ruling out a node snap.
-        let cursor = crate::models::state::SelectionBox { start: screen, end: screen };
+        let cursor = crate::app::state::SelectionBox { start: screen, end: screen };
         let frame = if visible.frames {
             frames
                 .iter()

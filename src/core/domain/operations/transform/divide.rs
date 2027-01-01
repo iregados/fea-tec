@@ -5,7 +5,7 @@ use crate::core::domain::geometry::{self, rounded_position};
 use crate::core::domain::operation_validate::divide;
 use crate::core::domain::validation::frame::ordered;
 use crate::core::domain::validation::node::validate_position;
-use crate::models::edits::DivisionPlan;
+use crate::models::edits::ActionDelta;
 use crate::models::geometry::{Frame, FrameId, Node, NodeId};
 use crate::models::utils::EntityStore;
 
@@ -34,7 +34,8 @@ pub(crate) fn plan_division(
     frames: &EntityStore<FrameId, Frame>,
     selected: &[FrameId],
     division: Division,
-) -> Result<DivisionPlan, &'static str> {
+    copies: &mut Vec<(FrameId, FrameId)>,
+) -> Result<ActionDelta, &'static str> {
     divide::validate_selection(selected)?;
     let mut index = spatial::from_nodes(nodes.iter());
     let mut edges: HashSet<_> = frames.values().map(|f| ordered(f.nodes)).collect();
@@ -42,11 +43,7 @@ pub(crate) fn plan_division(
     let mut frame_labels = geometry::frame::unused_labels(frames);
     let mut next_nodes = nodes.clone();
     let mut next_frames = frames.clone();
-    let mut plan = DivisionPlan {
-        shortened: Vec::new(),
-        nodes: Vec::new(),
-        frames: Vec::new(),
-    };
+    let mut plan = ActionDelta::default();
     for &i in selected {
         let frame = frames.get(i).ok_or("Select an existing frame.")?;
         let [start, end] = frame.nodes;
@@ -79,7 +76,7 @@ pub(crate) fn plan_division(
                     let label = node_labels.next().expect("infinite label sequence");
                     let node = geometry::node(label, point, [0.0; 3])?;
                     let id = next_nodes.insert(node.clone());
-                    plan.nodes.push((id, node));
+                    plan.nodes.push((id, Some(node)));
                     spatial::insert(&mut index, id, point);
                     id
                 }
@@ -96,10 +93,11 @@ pub(crate) fn plan_division(
             })
             .map_err(|_| "Division points are too close together.")?;
             if part == 1 {
-                plan.shortened.push((i, segment));
+                plan.frames.push((i, Some(segment)));
             } else {
                 let id = next_frames.insert(segment.clone());
-                plan.frames.push((i, id, segment));
+                copies.push((i, id));
+                plan.frames.push((id, Some(segment)));
             }
             previous = next;
         }

@@ -1,11 +1,8 @@
 mod copy;
-mod delete;
 mod divide;
 mod domain;
 mod r#move;
 mod shared;
 mod view;
 
-pub(crate) use delete::delete_selected;
-pub(crate) use domain::Operation;
-pub(crate) use view::{Message, ViewModel, divide_view, view};
+pub(crate) use view::{Message, ViewModel, copy_view, divide_view, move_view};

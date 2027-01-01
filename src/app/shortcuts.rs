@@ -7,6 +7,7 @@ pub(crate) enum Action {
     Open,
     Save,
     SaveAs,
+    Run,
     Undo,
     Delete,
     SelectTool(Tool),
@@ -19,6 +20,7 @@ pub(crate) enum Shortcut {
     Previous,
 }
 
+/// Map keyboard events to application shortcuts and focus changes.
 pub(super) fn subscription() -> Subscription<Shortcut> {
     event::listen_with(|event, status, _| match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
@@ -41,6 +43,13 @@ pub(super) fn subscription() -> Subscription<Shortcut> {
             }
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::F5),
+            modifiers,
+            ..
+        }) if status == event::Status::Ignored && modifiers.is_empty() => {
+            Some(Shortcut::Action(Action::Run))
+        }
+        Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Delete),
             modifiers,
             ..
@@ -55,6 +64,7 @@ pub(super) fn subscription() -> Subscription<Shortcut> {
             let tool = match c.as_str() {
                 "n" | "N" => Tool::Node,
                 "f" | "F" => Tool::Frame,
+                "s" | "S" => Tool::Shell,
                 "m" | "M" => Tool::Move,
                 "c" | "C" => Tool::Copy,
                 "d" | "D" => Tool::Divide,
@@ -66,9 +76,11 @@ pub(super) fn subscription() -> Subscription<Shortcut> {
             key: keyboard::Key::Named(keyboard::key::Named::Tab),
             modifiers,
             ..
-        }) if !modifiers.command() && !modifiers.alt() => {
-            Some(if modifiers.shift() { Shortcut::Previous } else { Shortcut::Next })
-        }
+        }) if !modifiers.command() && !modifiers.alt() => Some(if modifiers.shift() {
+            Shortcut::Previous
+        } else {
+            Shortcut::Next
+        }),
         _ => None,
     })
 }

@@ -1,4 +1,4 @@
-use crate::models::state::SelectionBox;
+use crate::app::state::SelectionBox;
 
 use super::select_geometry::{contains, is_crossing};
 

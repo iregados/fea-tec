@@ -1,11 +1,10 @@
-use crate::core::domain::transform::{Division, Translation, divide::Method};
+use crate::core::domain::transform::{Division, divide::Method};
 use crate::core::util::parse_positive;
 
 /// Parses a copy count from 1 to 1000.
-pub(crate) fn parse_count(count: &str) -> Result<Translation, &'static str> {
+pub(crate) fn parse_count(count: &str) -> Result<u32, &'static str> {
     count.trim().parse::<u32>().ok()
         .filter(|n| (1..=1000).contains(n))
-        .map(Translation::Copy)
         .ok_or("Enter a copy count from 1 to 1000.")
 }
 

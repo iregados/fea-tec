@@ -90,13 +90,24 @@ impl ViewModel {
         }
     }
 
-    pub(crate) fn delete(&mut self, index: usize) {
-        if let Some(session) = self.session.as_mut() {
-            session.delete(index);
+    /// Keep the case selected when its assignments prevent deletion.
+    pub(crate) fn delete(
+        &mut self,
+        index: usize,
+        validate: impl FnOnce(LoadCaseId) -> Result<(), &'static str>,
+    ) {
+        let Some(session) = self.session.as_mut() else { return };
+        let Some(item) = session.items.get(index) else { return };
+        if let Err(error) = validate(item.id) {
+            session.select(index);
+            session.error = Some(error);
+            return;
         }
+        session.delete(index);
     }
 
-    pub(crate) fn save(&mut self, commit: impl FnOnce(&[LoadName])) {
+    /// Keep the draft open if the live assignments prevent saving.
+    pub(crate) fn save(&mut self, commit: impl FnOnce(&[LoadName]) -> Result<(), &'static str>) {
         let Some(session) = self.session.as_mut() else { return };
         if let Err((index, error)) =
             crate::core::domain::form_validate::load_case::validate_names(&mut session.items)
@@ -105,7 +116,10 @@ impl ViewModel {
             session.error = Some(error);
             return;
         }
-        commit(&session.items);
+        if let Err(error) = commit(&session.items) {
+            session.error = Some(error);
+            return;
+        }
         self.session = None;
     }
 }

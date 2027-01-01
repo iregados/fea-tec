@@ -13,7 +13,7 @@ use crate::core::theme::colors;
 use crate::models::load::{LoadCase, LoadCaseId};
 use crate::models::utils::EntityStore;
 use crate::models::selection::Intent;
-use crate::models::state::{ModelState, SettingsState, WindowState};
+use crate::app::state::{ModelState, SettingsState, WindowState};
 use renderer::Viewport;
 
 fn visible_case(loads: &EntityStore<LoadCaseId, LoadCase>, selected: Option<LoadCaseId>) -> Option<&LoadCase> {
@@ -109,7 +109,7 @@ impl shader::Program<Message> for Navigation<'_> {
                 )
             })
         };
-        let selecting = self.state.viewport.selection_start.is_some();
+        let selecting = self.state.viewport.selection_box.is_some();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 input.shift = modifiers.shift();

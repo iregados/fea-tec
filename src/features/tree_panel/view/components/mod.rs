@@ -14,7 +14,7 @@ use crate::models::load::LoadCase;
 use crate::models::assignments::Restraint;
 use crate::models::definitions::frame_section::{FrameSection, FrameSectionShape};
 use crate::models::selection::Object;
-use crate::models::state::{ModelState, WindowState};
+use crate::app::state::{ModelState, WindowState};
 use crate::models::utils::EntityStore;
 
 type Row<'a> = TreeNode<'a, Branch, Message>;

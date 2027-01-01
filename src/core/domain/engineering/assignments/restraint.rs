@@ -1,14 +1,19 @@
 use crate::models::assignments::Restraint;
 use crate::models::utils::{EntityStore, NodeId};
 
-/// Assigns all six degrees of freedom to each selected node.
-pub(crate) fn assign(
-    state: &mut EntityStore<NodeId, Restraint>,
+/// Capture only changed restraints, storing free nodes without an assignment.
+pub(crate) fn resolve_restraint_changes(
+    items: &EntityStore<NodeId, Restraint>,
     nodes: &[NodeId],
-    restraint: Restraint,
+    restraint: Option<Restraint>,
+    mut capture: impl FnMut(NodeId, Option<Restraint>, Option<Restraint>),
 ) {
-    let value = (restraint != Restraint::FREE).then_some(restraint);
-    for &node in nodes {
-        state.set(node, value);
+    let Some(restraint) = restraint else { return };
+    let updated = (restraint != Restraint::FREE).then_some(restraint);
+    for &id in nodes {
+        let old = items.get(id).copied();
+        if old != updated {
+            capture(id, old, updated);
+        }
     }
 }

@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use iced::Task;
 
 use crate::core::domain::output::forces::frame_force::build_view;
-use crate::features::output::result_session::{Output, ReadCase, ResultSession, State};
+use crate::app::state::Output;
+use crate::features::output::result_session::{ReadCase, ResultSession, State};
 use crate::models::{
     ProjectSnapshot,
     output::forces::frame_force::{FrameForceComponent, FrameForceView},

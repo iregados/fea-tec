@@ -4,13 +4,16 @@ use super::protected;
 use crate::models::load::{DEAD_ID, LoadCase, LoadCaseId, LoadCaseKind, LoadName};
 use crate::models::utils::EntityStore;
 
-/// Rebuilds the case list while preserving loads by ID.
-pub(crate) fn apply_names(cases: &mut EntityStore<LoadCaseId, LoadCase>, names: &[LoadName]) {
+/// Build the updated case list without changing the live assignments.
+pub(crate) fn apply_names(
+    cases: &EntityStore<LoadCaseId, LoadCase>,
+    names: &[LoadName],
+) -> EntityStore<LoadCaseId, LoadCase> {
     // Keep DEAD in place and move assignments by case ID, even on renames.
-    let mut old = std::mem::take(cases);
-    cases.set(DEAD_ID, old.remove(DEAD_ID));
+    let mut next = EntityStore::new();
+    next.set(DEAD_ID, cases.get(DEAD_ID).cloned());
     for item in names.iter().filter(|item| !protected(item)) {
-        let mut case = old.remove(item.id).unwrap_or_else(|| LoadCase {
+        let mut case = cases.get(item.id).cloned().unwrap_or_else(|| LoadCase {
             id: item.id,
             name: String::new(),
             kind: LoadCaseKind::Custom,
@@ -20,6 +23,7 @@ pub(crate) fn apply_names(cases: &mut EntityStore<LoadCaseId, LoadCase>, names: 
             shell_loads: Arc::default(),
         });
         case.name.clone_from(&item.name);
-        cases.set(item.id, Some(case));
+        next.set(item.id, Some(case));
     }
+    next
 }

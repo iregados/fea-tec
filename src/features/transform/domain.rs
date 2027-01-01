@@ -1,5 +1,3 @@
-use crate::core::domain::{form_validate::transform, transform::Translation};
-
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum TranslationMethod {
     Delta,
@@ -30,27 +28,5 @@ pub(super) fn selection_summary(nodes: usize, frames: usize, shells: usize) -> S
         "Select nodes, frames, or shells in the view.".to_owned()
     } else {
         format!("{} selected", parts.join(" · "))
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Operation {
-    Copy,
-    Move,
-}
-
-impl Operation {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Copy => "Copy",
-            Self::Move => "Move",
-        }
-    }
-
-    pub(crate) fn action(self, count: &str) -> Result<Translation, &'static str> {
-        match self {
-            Self::Move => Ok(Translation::Move),
-            Self::Copy => transform::parse_count(count),
-        }
     }
 }

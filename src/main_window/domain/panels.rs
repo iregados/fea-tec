@@ -1,6 +1,6 @@
 use super::Layout;
 use crate::core::theme::sizes;
-use crate::models::state::WindowState;
+use crate::app::state::WindowState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelEdge {

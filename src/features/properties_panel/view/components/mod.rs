@@ -10,7 +10,7 @@ use crate::core::components::{panel, scrollable};
 use crate::core::theme::sizes;
 use crate::models::definitions::frame_section::FrameSectionId;
 use crate::models::definitions::material::MaterialId;
-use crate::models::state::ModelState;
+use crate::app::state::ModelState;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Creation {

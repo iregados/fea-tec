@@ -6,7 +6,7 @@ use crate::core::components::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 use crate::models::output::deformed::INTERVALS as DEFORMED_INTERVALS;
 use crate::models::output::forces::frame_force::INTERVALS as FORCE_INTERVALS;
-use crate::models::state::ViewportState;
+use crate::app::state::ViewportState;
 use crate::models::viewport::ElementReadout;
 
 pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {

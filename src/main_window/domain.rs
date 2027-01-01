@@ -7,7 +7,7 @@ pub(super) use panels::PanelEdge;
 pub(super) use window::Bounds;
 
 use crate::core::theme::sizes;
-use crate::models::state::WindowState;
+use crate::app::state::WindowState;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {

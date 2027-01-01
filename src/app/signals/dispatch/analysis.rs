@@ -11,16 +11,7 @@ impl App {
                 self.run_form.toggle(id, on);
                 Task::none()
             }
-            run_modal::Message::Run => {
-                self.clear_results();
-                self.run_report.reset();
-                let snapshot = self.snapshot_project();
-                let files = self.project_file.clone();
-                let locked = self.locker.locked();
-                self.run_form
-                    .run(snapshot, move |model| files.prepare_run(model, locked))
-                    .map(Signal::RunModal)
-            }
+            run_modal::Message::Run => self.start_analysis().map(Signal::RunModal),
             run_modal::Message::Close => {
                 self.run_form.close();
                 Task::none()

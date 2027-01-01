@@ -1,6 +1,6 @@
 mod caption;
 mod cursor;
-pub(super) mod selection_box;
+pub(crate) mod selection_box;
 mod visibility;
 
 pub(crate) use caption::{ElementReadout, ViewportCaption};

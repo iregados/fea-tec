@@ -2,7 +2,7 @@ use iced::{Element, widget::text};
 
 use crate::core::domain::selection::is_crossing;
 use crate::core::theme::{colors, typography};
-use crate::models::state::{SelectionBox, SelectionState};
+use crate::app::state::{SelectionBox, SelectionState};
 
 pub(crate) fn status(model: &SelectionState, area: Option<SelectionBox>) -> Element<'static, ()> {
     let label = match area {

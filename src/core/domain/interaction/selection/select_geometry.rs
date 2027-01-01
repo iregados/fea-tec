@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::models::geometry::{FrameId, NodeId, ShellId};
-use crate::models::state::{GeometryState, SelectionBox};
+use crate::app::state::{GeometryState, SelectionBox};
 use crate::models::viewport::Visibility;
 
 use super::{frames, nodes, shells, hits::collect_hits};

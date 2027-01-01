@@ -1,12 +1,19 @@
+use std::collections::HashSet;
+
 use super::util;
+use crate::core::domain::form_validate;
+use crate::models::edits::Changes;
+use crate::models::properties::PropertyPatch;
 use crate::models::geometry::{
     Axes, EntityStore, GLOBAL_AXES, Node, NodeId, Shell, ShellId, ShellNodes,
 };
 
+/// Choose an unused shell label.
 pub(crate) fn default_label(shells: &EntityStore<ShellId, Shell>) -> String {
     util::default_label(shells.values().map(|shell| shell.label.as_str()))
 }
 
+/// Yield available shell labels.
 pub(in crate::core::domain) fn unused_labels(
     shells: &EntityStore<ShellId, Shell>,
 ) -> impl Iterator<Item = String> + '_ {
@@ -97,6 +104,48 @@ pub(crate) fn shell(
     }
     let (nodes, local_axes) = orient_shell(nodes, angle_deg, position)?;
     Ok(Shell { label, nodes, angle_deg, local_axes })
+}
+
+/// Combine shell label and angle edits with orientation changes from moving nodes.
+pub(crate) fn resolve_shell_geometry_changes(
+    nodes: &EntityStore<NodeId, Node>,
+    shells: &EntityStore<ShellId, Shell>,
+    selected: &[ShellId],
+    edits: &PropertyPatch,
+    positions: &EntityStore<NodeId, [f64; 3]>,
+    moved: Changes<ShellId, Shell>,
+    mut capture: impl FnMut(ShellId, &Shell, Shell),
+) -> Result<(), &'static str> {
+    let edited = if edits.label.is_some() || edits.shell_angle.is_some() {
+        selected
+    } else {
+        &[]
+    };
+    for &id in edited {
+        let old = shells.get(id).ok_or("Select an existing shell.")?;
+        let label = match &edits.label {
+            Some(value) => form_validate::shell::validate_label(id, value, shells)?,
+            None => old.label.clone(),
+        };
+        let angle = edits.shell_angle.unwrap_or(old.angle_deg);
+        let updated = shell(label, old.nodes, angle, |node| {
+            positions.get(node).copied().or_else(|| nodes.get(node).map(|n| n.position))
+        })?;
+        if updated != *old {
+            capture(id, old, updated);
+        }
+    }
+    if !moved.is_empty() {
+        let edited: HashSet<_> = edited.iter().copied().collect();
+        for (id, updated) in moved {
+            if edited.contains(&id) {
+                continue;
+            }
+            let old = shells.get(id).ok_or("Select an existing shell.")?;
+            capture(id, old, updated.ok_or("A move cannot remove a shell.")?);
+        }
+    }
+    Ok(())
 }
 
 /// Computes the cross product of two vectors.

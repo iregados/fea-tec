@@ -1,6 +1,6 @@
 use crate::core::domain::geometry::shell::corner_ids;
 use crate::models::geometry::{NodeId, ShellNodes};
-use crate::models::state::SelectionBox;
+use crate::app::state::SelectionBox;
 
 use super::select_geometry::{contains, is_crossing};
 

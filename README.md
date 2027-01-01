@@ -14,22 +14,61 @@ cargo run
 
 [src/main.rs](src/main.rs) launches the Iced UI with saved window layout. During analysis, the app spawns itself with `--solve` to run headless.
 
-## Source modules
 
-| Module | Responsibility |
-| --- | --- |
-| [composition](src/composition/) | [Startup](src/composition/dependencies.rs) restores the window layout and injects services. [UI composition](src/composition/ui/) connects the header, tree, viewport, properties panel, and dialogs to the app. |
-| [app](src/app/) | [App](src/app/shell.rs) owns the live model, feature ViewModels, and history. [Signals](src/app/signals/) route input, shortcuts, and background task results. |
-| [main_window](src/main_window/) | Arranges panels and overlays, handles resizing, and persists the window layout. |
-| [features](src/features/) | Implements the independent UI features [listed below](#features). |
-| [models](src/models/) | Defines engineering data, IDs, stores, [UI state](src/models/state/), and [result types](src/models/output/). `ProjectSnapshot` groups only the engineering inputs. |
-| [core](src/core/) | Houses [business rules and validation](src/core/domain/), [project and result I/O](src/core/data/), shared [components](src/core/components/), [theme](src/core/theme/), and utilities. |
-| [edit](src/edit/) | Applies model changes through [model_ops](src/edit/model_ops/) and records undo and redo in [history.rs](src/edit/history.rs). |
-| [eng](src/eng/) | Computes [section properties](src/eng/section.rs), [solves](src/eng/fem_solver/) Timoshenko beams and MITC3+/MITC4+ shells using sparse Cholesky factorization, and [post-processes results](src/eng/post_processor/). |
+## Architecture
+
+[App](src/app/application.rs) owns the live model, feature ViewModels and shared undo history. The UI reads from app state and sends typed messages back to the app. Follow these paths when adding or changing a feature.
+
+```text
+Render    app/state → composition/ui → feature views
+Input     feature message → composition/ui → app/signals
+Edit      app/signals/dispatch → app/actions → App::edit → edit/model_ops → core/domain
+Commit    edit/model_ops → update app state and record one history entry
+```
+
+### Where code belongs
+
+| Responsibility | Location | What belongs here |
+| --- | --- | --- |
+| Dependency injection | [composition/dependencies.rs](src/composition/dependencies.rs) | Create shared services once at startup and inject them into their owners. |
+| UI wiring | [composition/ui](src/composition/ui/) | Supply each region with the values and callbacks it needs. Map feature messages to [Signal](src/app/signals/signal.rs). |
+| Application state | [app/state](src/app/state/) | Expose geometry, definitions, assignments, creation, selection and viewport state through [ModelState](src/app/state/model_state.rs). UI code reads through this layer, never directly from `models`. |
+| Reactivity | [app/signals/dispatch](src/app/signals/dispatch/) | [App::update](src/app/signals/dispatch/update.rs) routes messages from the UI, [subscriptions](src/app/signals/subscriptions.rs) and background tasks. Handlers update drafts, call actions and present results. |
+| Application workflows | [app/actions](src/app/actions/) | Share one method per operation across entry points. Gather inputs, check guards, prepare snapshots, start work and coordinate dependent changes. |
+| Layout and interaction | [main_window](src/main_window/) and [features](src/features/) | The window arranges panels and overlays and persists layout. Independent features render controls, keep local drafts and emit intents. |
+| Model operations | [edit/model_ops](src/edit/model_ops/) and [edit/history.rs](src/edit/history.rs) | Call domain functions, apply changes and capture the values needed for undo and redo. Route UI requests for model validation and previews through edit as well. |
+| Business logic | [core/domain](src/core/domain/) | Define validation, queries, calculations and edit plans by subject. Search here first and reuse existing functions. UI components and ViewModels never call this layer directly. |
+| Data types | [models](src/models/) | Define records, typed IDs, stores, snapshots and [result types](src/models/output/). Keep business rules and UI decisions out of these data holders. |
+| Shared infrastructure | [core](src/core/) | Keep project and result I/O in [data](src/core/data/), reusable widgets in [components](src/core/components/) and visual tokens in [theme](src/core/theme/). |
+| Numerical analysis | [eng](src/eng/) | Compute [section properties](src/eng/section.rs), [solve](src/eng/fem_solver/) Timoshenko beams and MITC3+/MITC4+ shells using sparse Cholesky factorization, and [post-process results](src/eng/post_processor/). |
+
+### Dispatch and actions
+
+**Dispatch answers “What happened?”** A field changed, a shortcut fired or a background task finished. The handler can update a draft or show feedback directly. When the event requests an operation, the handler calls an action and maps any returned task to a signal.
+
+**An action answers “What does this operation require?”** Both the [Save shortcut](src/app/signals/dispatch/shortcuts.rs) and the [app bar](src/app/signals/dispatch/navigation.rs) call the same [file action](src/app/actions/project.rs). It checks availability, gathers the snapshot and starts the save. When the task finishes, [project dispatch](src/app/signals/dispatch/project.rs) handles success, cancellation or failure.
+
+For a read-only question such as whether a modal blocks input, use [app state](src/app/state/interaction.rs). Business rules stay in the domain.
+
+### Example — saving selection properties
+
+1. The [properties panel](src/features/properties_panel/) keeps draft values until the user clicks **Save**. [UI composition](src/composition/ui/properties.rs) wraps the panel's `SaveProperties` message in `Signal::Properties`.
+2. The [signal handler](src/app/signals/dispatch/editing.rs) routes the request to [save_properties](src/app/actions/editing.rs). This action collects the selection, requests one `PropertyPatch` from the ViewModel and checks the edit lock.
+3. [App::edit](src/app/application.rs) lends the operation access to geometry, definitions, assignments and shared history. [save_element_properties](src/edit/model_ops/properties.rs) calls domain functions to validate the patch and plan dependent changes.
+4. One successful change creates **one undo step**, even when moving a node also changes connected frames and shells. A changed history revision clears stale results. The next render reads the updated state.
+
+Previews, cancellations, validation failures and unchanged values leave both undo and redo untouched. See [AGENTS.md](AGENTS.md#required-layer-boundaries) for the project rules.
 
 ## Features
 
-Features follow Model–View–Intent and coordinate through the app shell. Within a feature, `data` handles external access, `domain` defines feature-specific types, and `view` handles interaction. Components in `view/components/` render current values and emit messages. The ViewModel in `view/view_model.rs` manages local state and drafts. Business rules live in [core/domain](src/core/domain/).
+Features follow Model–View–Intent. Each feature communicates through the app shell and never imports another feature.
+
+| Inside a feature | Responsibility |
+| --- | --- |
+| `view/components/` | Render supplied values and emit typed messages. |
+| `view/view_model.rs` | Hold plain local state such as drafts and feedback. Signal handlers drive transitions. |
+| `domain` | Define feature-local interaction types or presentation helpers. Application rules stay in [core/domain](src/core/domain/). |
+| `data` | Handle feature-specific file formats and external access. |
 
 ### Window and navigation
 
@@ -57,7 +96,7 @@ Features follow Model–View–Intent and coordinate through the app shell. With
 ### Project files and analysis
 
 - [project_file](src/features/project_file/) — opens and saves projects in the background, tracks the file path, and prepares snapshots for analysis.
-- [run_modal](src/features/run_modal/) — selects load cases, spawns solver process, verifies model, reports progress, writes HDF5.
+- [run_modal](src/features/run_modal/) — selects load cases and coordinates the solver process.
 - [run_report](src/features/run_report/) — solver progress UI (stage, model stats, elapsed and remaining time).
 - [model_locker](src/features/model_locker/) — locks edits while matching results are attached. Unlocking clears result views and deletes the output file.
 - [output](src/features/output/) — loads a solved case and configures three viewport result views.
@@ -65,13 +104,11 @@ Features follow Model–View–Intent and coordinate through the app shell. With
   - [frame_diagram](src/features/output/frame_diagram/) — axial, shear, torsion, and bending diagrams along frames.
   - [shell_diagram](src/features/output/shell_diagram/) — shell force/moment color contours and legend range.
 
-## Data flow
+## Project files and solver process
 
-**UI events.** [Composition](src/composition/ui/) maps feature messages to [Signal](src/app/signals/signal.rs). [App::update](src/app/signals/dispatch/update.rs) routes each signal to its handler and returns any follow-up Iced task. The next view reads the updated state.
+[Project files](src/features/project_file/) store engineering inputs in a JSON `ProjectSnapshot`. For example, solving `bridge.json` starts a headless worker that verifies the saved model and writes displacements, reactions and shell resultants to `bridge.h5`. The UI stays locked until results are published.
 
-**Model edits.** Saving selection properties submits one `PropertyPatch`. [App::edit](src/app/edits.rs) gives the operation access to geometry, definitions, assignments, and shared history. Each committed change creates one undo step. Previews, failed edits, and unchanged values leave history untouched.
-
-**Analysis.** The worker verifies the saved model (`bridge.json`) and writes displacements, reactions, and shell resultants to a separate HDF5 file (`bridge.h5`). When a project reopens, the app checks the model fingerprint, load case IDs, and dataset dimensions before attaching results.
+When a project reopens, the app checks the model fingerprint, load case IDs and dataset dimensions before attaching results.
 
 ## Libraries
 

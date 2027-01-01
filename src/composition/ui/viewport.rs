@@ -2,8 +2,8 @@ use iced::Element;
 
 use crate::app::{App, Signal};
 use crate::main_window;
-use crate::features::{app_bar, cad_view, properties_panel::Creation, transform, viewport_display};
-use crate::models::state::{ModelState, SettingsState, WindowState};
+use crate::features::{app_bar, cad_view, properties_panel::Creation, viewport_display};
+use crate::app::state::{ModelState, SettingsState, WindowState};
 
 pub(super) fn view(
     app: &App,
@@ -11,7 +11,6 @@ pub(super) fn view(
     settings: SettingsState,
     window: WindowState,
     creation: Option<Creation>,
-    _operation: Option<transform::Operation>,
     picking: bool,
 ) -> Element<'_, Signal> {
     let drag = app.bar.mode().map(|mode| match mode {

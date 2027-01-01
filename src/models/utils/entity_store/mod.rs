@@ -147,11 +147,6 @@ impl<Id: EntityId, T> EntityStore<Id, T> {
         self.items.iter().map(|(id, v)| (*id, v))
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = (Id, &mut T)> {
-        self.revision = next_revision();
-        self.items.iter_mut().map(|(id, v)| (*id, v))
-    }
-
     pub(crate) fn iter_sorted(&self) -> Vec<(Id, &T)> {
         let mut out: Vec<_> = self.iter().collect();
         out.sort_by_key(|(id, _)| *id);

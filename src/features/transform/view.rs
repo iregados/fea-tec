@@ -1,8 +1,8 @@
 use iced::Element;
 
-use super::{Operation, copy, divide, r#move};
-use crate::models::state::GeometryState;
-use crate::models::state::SelectionState;
+use super::{copy, divide, r#move};
+use crate::app::state::GeometryState;
+use crate::app::state::SelectionState;
 
 pub(crate) use super::shared::view::{Message, ViewModel};
 
@@ -18,14 +18,18 @@ pub(crate) fn divide_view<'a>(
     })
 }
 
-pub(crate) fn view<'a>(
+pub(crate) fn move_view<'a>(
     model: &'a ViewModel,
-    op: Operation,
     selection: &SelectionState,
     preview: Option<[f64; 3]>,
 ) -> Element<'a, Message> {
-    match op {
-        Operation::Move => r#move::view::view(model, selection, preview),
-        Operation::Copy => copy::view::view(model, selection, preview),
-    }
+    r#move::view::view(model, selection, preview)
+}
+
+pub(crate) fn copy_view<'a>(
+    model: &'a ViewModel,
+    selection: &SelectionState,
+    preview: Option<[f64; 3]>,
+) -> Element<'a, Message> {
+    copy::view::view(model, selection, preview)
 }

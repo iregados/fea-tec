@@ -3,9 +3,9 @@ use std::sync::Arc;
 use crate::core::domain::selection;
 use crate::core::theme::sizes;
 use crate::models::geometry::{FrameId, NodeId, ShellId};
-use crate::models::state::{GeometryState, ViewportState};
+use crate::app::state::{GeometryState, ViewportState};
 use crate::models::selection::{Intent, Object};
-use crate::models::state::SelectionState;
+use crate::app::state::SelectionState;
 
 #[derive(Default)]
 pub(crate) struct ViewModel {
@@ -88,7 +88,7 @@ impl ViewModel {
         match intent {
             Intent::Click => {
                 let Some(cursor) = viewport.cursor else { return false };
-                if let Some(area) = viewport.selection_box() {
+                if let Some(area) = viewport.selection_box {
                     let (nodes, frames, shells) = selection::select(
                         area,
                         (viewport.visibility, sizes::NODE_RADIUS),
