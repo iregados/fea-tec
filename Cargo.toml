@@ -5,13 +5,12 @@ edition = "2024"
 publish = false
 
 [dependencies]
-async-io = "2.7"
 indexmap = "2.15"
 hdf5-writer = "0.13"
 hdf5-reader = "0.13"
 tempfile = "3"
 faer = { version = "0.24", default-features = false, features = ["std", "sparse"] }
-iced = { version = "0.14", default-features = false, features = ["advanced", "wgpu", "thread-pool", "x11", "wayland", "svg", "linux-theme-detection"] }
+iced = { version = "0.14", default-features = false, features = ["advanced", "wgpu", "tokio", "x11", "wayland", "svg", "linux-theme-detection"] }
 rfd = "0.18.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.158", features = ["float_roundtrip"] }

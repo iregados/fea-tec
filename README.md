@@ -93,7 +93,6 @@ When a project reopens, the app checks the model fingerprint, load case IDs, and
 ## Libraries
 
 - `iced` — desktop UI framework, SVG rendering, and `wgpu`-backed 3D CAD viewport.
-- `async-io` — async I/O runtime support for background tasks.
 - `indexmap` — ordered maps and sets.
 - `faer` — sparse matrix storage and Cholesky factorization for the FEM solver.
 - `spade` — constrained Delaunay triangulation for cross-section meshing.

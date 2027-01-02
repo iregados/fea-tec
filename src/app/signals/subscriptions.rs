@@ -1,7 +1,4 @@
-use std::time::Instant;
-
-use iced::futures::{Stream, stream};
-use iced::{Event, Subscription, event, mouse, window};
+use iced::{Event, Subscription, event, mouse, time, window};
 
 use super::{Signal, dispatch::shortcut_subscription};
 use crate::app::App;
@@ -19,20 +16,11 @@ impl App {
             subs.push(shortcut_subscription().map(Signal::Shortcut));
             subs.push(self.theme.changes().map(Signal::ThemeChanged));
         }
-        if let Some(deadline) = self.notifications.next_expiration() {
-            subs.push(Subscription::run_with(deadline, notification_expiration));
+        if self.notifications.next_expiration().is_some() {
+            subs.push(time::every(time::milliseconds(250)).map(|_| Signal::PruneNotifications));
         }
         Subscription::batch(subs)
     }
-}
-
-/// Emit one pruning signal when the oldest notification expires.
-fn notification_expiration(deadline: &Instant) -> impl Stream<Item = Signal> + use<> {
-    let timer = async_io::Timer::at(*deadline);
-    stream::once(async move {
-        timer.await;
-        Signal::PruneNotifications
-    })
 }
 
 /// Listen for native window changes and track the pointer only during a panel drag.
