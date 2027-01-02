@@ -3,6 +3,7 @@ use super::super::domain::{Dialog, FileAction, Mode, ViewAction};
 #[derive(Clone, Copy)]
 pub(crate) enum Message {
     File(FileAction),
+    Unlock,
     Undo,
     Redo,
     ToggleMode(Mode),

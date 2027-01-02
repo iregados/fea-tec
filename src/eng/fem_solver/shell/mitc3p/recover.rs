@@ -4,7 +4,7 @@ use super::super::{
     ShellMaterial,
     kinematics::{physical_stress, project_displacements},
 };
-use super::{b_bs_at, condense_bubble, prepare};
+use super::{b_bs_at, bubble_map, prepare};
 
 /// Recover unaveraged per-corner local stress resultants
 /// `[F11, F22, F12, M11, M22, M12, V13, V23]` (kN/m, kN·m/m, Bathe sign convention)
@@ -16,10 +16,13 @@ pub(crate) fn recover_resultants(
     cases: &[[[f64; 6]; 3]],
 ) -> Result<Vec<[[f64; 8]; 3]>, Error> {
     let prep = prepare(nodes, axes, material)?;
-    let (_, bubble_map) = condense_bubble(&prep.k17)?;
+    let bubble_map = bubble_map(&prep.k17)?;
     let directors = [prep.triad; 3];
     let h = material.thickness;
     let moment_scale = h * h / (2.0 * 3.0_f64.sqrt());
+    // Evaluate at the actual vertices. Projecting the quadratic bubble
+    // derivatives onto a linear field changes their zero corner values.
+    let b_verts = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)].map(|(r, s)| b_bs_at(r, s, &prep));
 
     let mut out = Vec::with_capacity(cases.len());
     for global_u in cases {
@@ -45,11 +48,7 @@ pub(crate) fn recover_resultants(
         let f12 = h * s_mem[2];
 
         let mut corners = [[f11, f22, f12, 0.0, 0.0, 0.0, 0.0, 0.0]; 3];
-        // Evaluate at the actual vertices. Projecting the quadratic bubble
-        // derivatives onto a linear field changes their zero corner values.
-        let vertices = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)];
-        for (corner, (r, s)) in corners.iter_mut().zip(vertices) {
-            let b_bs = b_bs_at(r, s, &prep);
+        for (corner, b_bs) in corners.iter_mut().zip(&b_verts) {
             let mut e_bs = [0.0; 5];
             for (col, &u_val) in u17.iter().enumerate() {
                 for (c, e) in e_bs.iter_mut().enumerate() {

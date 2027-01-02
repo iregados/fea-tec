@@ -1,3 +1,5 @@
+use std::convert::Infallible;
+
 use iced::advanced::renderer::Renderer as _;
 use iced::advanced::text::{Paragraph as _, Renderer as _};
 use iced::advanced::{Layout, Widget, layout, mouse, renderer, text, widget::Tree};
@@ -14,6 +16,7 @@ pub(super) struct NodeTooltip {
 }
 
 impl NodeTooltip {
+    /// Builds a displacement tooltip for the currently hovered node, if deformed results are active.
     pub(super) fn from_hover(state: &ModelState) -> Option<Self> {
         let view = state.viewport.deformed.as_ref()?;
         let cursor = state.viewport.cursor?;
@@ -35,22 +38,25 @@ impl NodeTooltip {
             font: Font::MONOSPACE,
             align_x: text::Alignment::Left,
             align_y: alignment::Vertical::Top,
-            shaping: text::Shaping::Advanced,
+            shaping: text::Shaping::Basic,
             wrapping: text::Wrapping::None,
         });
         Some(Self { screen: cursor.screen, paragraph })
     }
 }
 
-impl Widget<(), Theme, Renderer> for NodeTooltip {
+impl Widget<Infallible, Theme, Renderer> for NodeTooltip {
+    /// Returns the full-viewport overlay size.
     fn size(&self) -> Size<Length> {
         Size::new(Fill, Fill)
     }
 
+    /// Lays out the tooltip overlay to fill the available bounds.
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
         layout::Node::new(limits.max())
     }
 
+    /// Draws the tooltip card beside the hovered node when within snap radius.
     fn draw(
         &self, _: &Tree, renderer: &mut Renderer, theme: &Theme, _: &renderer::Style,
         layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle,

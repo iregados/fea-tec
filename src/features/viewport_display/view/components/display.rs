@@ -1,14 +1,15 @@
 use iced::widget::{column, row};
 use iced::{Alignment, Element};
 
-use super::super::super::domain::{FRAMES, GENERAL, NODES, Popover, SHELLS};
+use super::super::super::domain::{DisplaySection, Popover};
 use super::super::{Message, ViewModel};
 use super::panel::pill_frame;
+use crate::app::state::Visibility;
 use crate::core::components::{Icon, accordion, icon_button, toggle, tool_divider};
 use crate::core::theme::sizes;
-use crate::models::viewport::Visibility;
 
-pub(super) fn pill<'a>(
+/// Render the quick-toggle display pill and tree button.
+pub(super) fn display_pill<'a>(
     dark: bool,
     v: Visibility,
     open: bool,
@@ -16,36 +17,44 @@ pub(super) fn pill<'a>(
 ) -> Element<'a, Message> {
     pill_frame(
         row![
-            icon_button(dark, Icon::ModelTree, "Model Tree", tree_open, || {})
-                .map(|()| Message::ToggleTree),
-            icon_button(dark, Icon::Grid, "Toggle grid", v.grid, || {})
-                .map(move |()| Message::SetVisibility(Visibility { grid: !v.grid, ..v })),
+            icon_button(dark, Icon::ModelTree, "Model Tree", tree_open, || {
+                Message::ToggleTree
+            }),
+            icon_button(dark, Icon::Grid, "Toggle grid", v.grid, move || {
+                Message::SetVisibility(Visibility { grid: !v.grid, ..v })
+            }),
             icon_button(
                 dark,
                 Icon::Extruded,
                 "Toggle extruded frames and shells",
                 v.extruded,
-                || {},
-            )
-            .map(move |()| Message::SetVisibility(Visibility {
-                extruded: !v.extruded,
-                ..v
-            })),
-            tool_divider(sizes::DIVIDER, sizes::ICON).map(|()| Message::Close),
-            icon_button(dark, Icon::Display, "Display options", open, || {})
-                .map(|()| Message::TogglePopover(Popover::Display)),
+                move || Message::SetVisibility(Visibility {
+                    extruded: !v.extruded,
+                    ..v
+                }),
+            ),
+            tool_divider(sizes::DIVIDER, sizes::ICON),
+            icon_button(dark, Icon::Display, "Display options", open, || {
+                Message::TogglePopover(Popover::Display)
+            }),
         ]
         .align_y(Alignment::Center)
         .spacing(sizes::NAV_GAP),
     )
 }
 
-pub(super) fn popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, Message> {
+/// Render the collapsible display options popover.
+pub(super) fn display_popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, Message> {
     let check = |label, checked, next: Visibility| {
         toggle(label, checked, move |_| Message::SetVisibility(next))
     };
-    let group = |index, name, body| {
-        accordion(name, !model.collapsed(index), move || Message::Fold(index), body)
+    let group = |section, name, body| {
+        accordion(
+            name,
+            !model.is_section_collapsed(section),
+            move || Message::Fold(section),
+            body,
+        )
     };
     let general = column![
         check("Grid", v.grid, Visibility { grid: !v.grid, ..v }),
@@ -116,7 +125,6 @@ pub(super) fn popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, Me
         ),
     ]
     .spacing(sizes::FIELD_GAP);
-
     let shells = column![
         check("Show shells", v.shells, Visibility { shells: !v.shells, ..v }),
         check(
@@ -155,10 +163,10 @@ pub(super) fn popover<'a>(model: &'a ViewModel, v: Visibility) -> Element<'a, Me
     .spacing(sizes::FIELD_GAP);
 
     column![
-        group(GENERAL, "General", general),
-        group(NODES, "Nodes", nodes),
-        group(FRAMES, "Frames", frames),
-        group(SHELLS, "Shells", shells),
+        group(DisplaySection::General, "General", general),
+        group(DisplaySection::Nodes, "Nodes", nodes),
+        group(DisplaySection::Frames, "Frames", frames),
+        group(DisplaySection::Shells, "Shells", shells),
     ]
     .spacing(sizes::FIELD_GAP)
     .into()

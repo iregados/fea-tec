@@ -1,37 +1,26 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::time::Instant;
 
-use iced::Task;
-
-use super::super::Launch;
-use crate::core::domain::analysis::validade;
-use crate::eng::RunStage;
-use crate::models::{ProjectSnapshot, load::{LoadCase, LoadCaseId}, utils::EntityStore};
+use crate::app::state::{LoadCaseId, LoadsState};
 
 #[derive(Clone)]
 pub(crate) enum Message {
     Toggle(LoadCaseId, bool),
     Run,
     Close,
-    Stage(RunStage),
-    Finished {
-        start: Instant,
-        result: Result<Option<PathBuf>, String>,
-    },
 }
 
+#[derive(Default)]
 pub(crate) struct ViewModel {
-    launch: Launch,
     session: Option<Session>,
 }
 
-pub(super) struct Session {
-    pub(super) selected: BTreeSet<LoadCaseId>,
-    pub(super) status: Status,
+struct Session {
+    selected: BTreeSet<LoadCaseId>,
+    status: Status,
 }
 
-pub(super) enum Status {
+enum Status {
     Ready,
     Running(Instant),
     Finished {
@@ -42,40 +31,40 @@ pub(super) enum Status {
 }
 
 impl ViewModel {
-    pub(crate) fn new(launch: Launch) -> Self {
-        Self { launch, session: Default::default() }
-    }
-
+    /// Check whether selection, progress or the final report is visible.
     pub(crate) fn is_open(&self) -> bool {
         self.session.is_some()
     }
 
-    pub(crate) fn open(&mut self, cases: &EntityStore<LoadCaseId, LoadCase>) {
-        if self.started().is_some() {
-            return;
+    /// Start a selection with every available load case checked.
+    pub(crate) fn open(&mut self, cases: &LoadsState) {
+        if self.started().is_none() {
+            self.session = Some(Session {
+                selected: cases.ids().collect(),
+                status: Status::Ready,
+            });
         }
-        self.session = Some(Session {
-            selected: cases.ids().collect(),
-            status: Status::Ready,
-        });
     }
 
+    /// Dismiss the selection or report while keeping active runs visible.
     pub(crate) fn close(&mut self) {
-        if !matches!(self.session.as_ref().map(|s| &s.status), Some(Status::Running(_))) {
+        if self.started().is_none() {
             self.session = None;
         }
     }
 
+    /// Return the start time while the analysis is running.
     pub(crate) fn started(&self) -> Option<Instant> {
         match self.session.as_ref()?.status {
             Status::Running(start) => Some(start),
-            _ => None,
+            Status::Ready | Status::Finished { .. } => None,
         }
     }
 
+    /// Supply frozen timings, selected case names and any failure to the report.
     pub(crate) fn completion(
         &self,
-        cases: &EntityStore<LoadCaseId, LoadCase>,
+        cases: &LoadsState,
     ) -> Option<(Instant, Instant, Vec<String>, Option<String>)> {
         let session = self.session.as_ref()?;
         let Status::Finished { start, end, error } = &session.status else { return None };
@@ -88,79 +77,43 @@ impl ViewModel {
         Some((*start, *end, names, error.clone()))
     }
 
-    pub(super) fn session(&self) -> Option<&Session> {
-        self.session.as_ref()
+    /// Expose checked cases only while the selection is editable.
+    pub(super) fn ready_selection(&self) -> Option<&BTreeSet<LoadCaseId>> {
+        let session = self.session.as_ref()?;
+        matches!(session.status, Status::Ready).then_some(&session.selected)
     }
 
-    pub(crate) fn toggle(&mut self, id: LoadCaseId, enabled: bool) {
-        let Some(session) = self.session.as_mut() else { return };
-        if !matches!(session.status, Status::Ready) {
-            return;
-        }
+    /// Update one checkbox before the analysis starts.
+    pub(crate) fn toggle_case(&mut self, id: LoadCaseId, enabled: bool) {
+        let Some(Session { selected, status: Status::Ready }) = &mut self.session else { return };
         if enabled {
-            session.selected.insert(id);
+            selected.insert(id);
         } else {
-            session.selected.remove(&id);
+            selected.remove(&id);
         }
     }
 
-    pub(crate) fn run(
-        &mut self,
-        model: ProjectSnapshot,
-        prepare: impl FnOnce(&ProjectSnapshot) -> Result<Option<(PathBuf, Vec<u8>)>, String>
-            + Send + 'static,
-    ) -> Task<Message> {
-        let Some(session) = self.session.as_mut() else { return Task::none() };
+    /// Freeze a nonempty selection and start the progress timer.
+    pub(crate) fn begin_run(&mut self) -> Option<BTreeSet<LoadCaseId>> {
+        let session = self.session.as_mut()?;
         if session.selected.is_empty() || !matches!(session.status, Status::Ready) {
-            return Task::none();
+            return None;
         }
-        let selected = session.selected.clone();
-        let start = Instant::now();
-        session.status = Status::Running(start);
-        let launch = self.launch;
-        Task::stream(iced::stream::channel(32, move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let worker = std::thread::Builder::new().spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    validade::assignments(&model)?;
-                    let Some((path, expected)) = prepare(&model)? else {
-                        return Ok(None);
-                    };
-                    drop(model);
-                    launch(&path, selected, expected, &mut |stage| {
-                        let _ = tx.send(Message::Stage(stage));
-                    })
-                    .map(Some)
-                }))
-                .unwrap_or_else(|_| Err("Analysis stopped unexpectedly.".into()));
-                let _ = tx.send(Message::Finished { start, result });
-            });
-            if let Err(error) = worker {
-                let _ = output.try_send(Message::Finished {
-                    start,
-                    result: Err(format!("Could not start analysis. {error}")),
-                });
-                return;
-            }
-            for msg in rx {
-                let _ = output.try_send(msg);
-            }
-        }))
+        session.status = Status::Running(Instant::now());
+        Some(session.selected.clone())
     }
 
-    pub(crate) fn finish(&mut self, start: Instant, result: Result<Option<PathBuf>, String>) -> Option<PathBuf> {
-        let mut locked_path = None;
-        let status = match result {
-            Ok(None) => Status::Ready,
-            Ok(Some(path)) => {
-                locked_path = Some(path);
-                Status::Finished { start, end: Instant::now(), error: None }
-            }
-            Err(message) => Status::Finished { start, end: Instant::now(), error: Some(message) },
-        };
-        if let Some(session) = self.session.as_mut() {
-            session.status = status;
+    /// Restore the checked cases when the save dialog is cancelled.
+    pub(crate) fn resume_selection(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.status = Status::Ready;
         }
-        locked_path
+    }
+
+    /// Freeze the report timing and any analysis error.
+    pub(crate) fn finish_run(&mut self, error: Option<String>) {
+        let Some(session) = self.session.as_mut() else { return };
+        let Status::Running(start) = session.status else { return };
+        session.status = Status::Finished { start, end: Instant::now(), error };
     }
 }

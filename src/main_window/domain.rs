@@ -7,29 +7,28 @@ pub(super) use panels::PanelEdge;
 pub(super) use window::Bounds;
 
 use crate::core::theme::sizes;
-use crate::app::state::WindowState;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
-    pub width: f32,
-    pub state: WindowState,
-    pub position: Option<(f32, f32)>,
+    pub bounds: Bounds,
     pub maximized: bool,
+    pub tree_open: bool,
+    pub tree_width: f32,
+    pub properties_width: f32,
 }
 
 impl Default for Layout {
+    /// Set the initial window size and panel preferences.
     fn default() -> Self {
         Self {
-            width: sizes::WINDOW.0,
-            state: WindowState {
-                height: sizes::WINDOW.1,
-                tree_open: true,
-                tree_width: sizes::TREE_PANEL_WIDTH,
-                properties_width: sizes::PROPERTIES_PANEL_WIDTH,
-                modal_open: false,
+            bounds: Bounds {
+                size: sizes::WINDOW,
+                position: None,
             },
-            position: None,
             maximized: false,
+            tree_open: true,
+            tree_width: sizes::TREE_PANEL_WIDTH,
+            properties_width: sizes::PROPERTIES_PANEL_WIDTH,
         }
     }
 }

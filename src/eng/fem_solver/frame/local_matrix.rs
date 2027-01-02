@@ -1,4 +1,4 @@
-use crate::eng::frame::{Rigidity, shear_parameter};
+use super::{Rigidity, shear_parameter};
 
 /// Ten independent coefficients define all 26 lower-triangle entries of the
 /// 12×12 local stiffness matrix (`[U1, U2, U3, R1, R2, R3]` for Node 1 = 0..5,

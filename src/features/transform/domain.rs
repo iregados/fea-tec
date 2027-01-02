@@ -13,6 +13,7 @@ impl std::fmt::Display for TranslationMethod {
     }
 }
 
+/// Formats a human-readable summary of the currently selected elements.
 pub(super) fn selection_summary(nodes: usize, frames: usize, shells: usize) -> String {
     let mut parts = Vec::new();
     if nodes > 0 {

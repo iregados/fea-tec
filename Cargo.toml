@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+async-io = "2.7"
 indexmap = "2.15"
 hdf5-writer = "0.13"
 hdf5-reader = "0.13"

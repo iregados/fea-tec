@@ -1,3 +1,6 @@
+@group(0) @binding(8) var extruded_tex: texture_2d<f32>;
+@group(0) @binding(9) var extruded_sampler: sampler;
+
 struct ExtrudedVertex {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) color: vec3f,
@@ -51,5 +54,10 @@ fn extruded_vertex(
 
 @fragment
 fn extruded_fragment(v: ExtrudedVertex) -> @location(0) vec4f {
-    return vec4f(v.color, EXTRUDED_OPACITY);
+    return vec4f(v.color * EXTRUDED_OPACITY, EXTRUDED_OPACITY);
+}
+
+@fragment
+fn extruded_blit_fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+    return textureSample(extruded_tex, extruded_sampler, uv);
 }

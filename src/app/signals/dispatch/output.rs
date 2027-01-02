@@ -10,7 +10,7 @@ impl App {
     pub(super) fn dispatch_deformed_shape(&mut self, message: deformed_shape::Message) -> Task<Signal> {
         match message {
             deformed_shape::Message::SelectCase(id) => {
-                self.deformed_shape.select(id);
+                self.deformed_shape.select_case(id);
                 Task::none()
             }
             deformed_shape::Message::Show => {
@@ -80,17 +80,17 @@ impl App {
     pub(super) fn dispatch_output_loaded(&mut self, result: OutputResult) {
         match result {
             OutputResult::Deformed(id, res) => {
-                if let Some(output) = self.deformed_shape.finish(id, res) {
+                if let Some(output) = self.deformed_shape.complete_load(id, res) {
                     self.overlay = OverlayState::Deformed(output);
                 }
             }
             OutputResult::Frame(id, res) => {
-                if let Some(output) = self.frame_diagram.finish(id, res) {
+                if let Some(output) = self.frame_diagram.complete_load(id, res) {
                     self.overlay = OverlayState::FrameDiagram(output);
                 }
             }
             OutputResult::Shell(id, res) => {
-                if let Some(output) = self.shell_diagram.finish(id, res) {
+                if let Some(output) = self.shell_diagram.complete_load(id, res) {
                     self.overlay = OverlayState::ShellDiagram(output);
                 }
             }

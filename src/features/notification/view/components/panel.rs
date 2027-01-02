@@ -1,20 +1,21 @@
-use iced::widget::{button, column, container, opaque, row, text};
+use iced::widget::{column, container, opaque, row, text};
 use iced::{Alignment, Element, Fill, border};
 
 use super::super::view_model::{Notification, ViewModel};
-use crate::core::components::scrollable;
+use crate::core::components::{close_button, scrollable};
 use crate::core::theme::{colors, sizes, typography};
 
+/// Stack notifications at the bottom right, keeping the newest card in view.
 pub(crate) fn panel(model: &ViewModel) -> Option<Element<'_, u64>> {
-    let items = model.current();
+    let items = model.notifications();
     if items.is_empty() {
         return None;
     }
 
-    let cards = column(items.iter().map(card)).spacing(sizes::FIELD_GAP);
+    let cards = column(items.iter().map(notification_card)).spacing(sizes::FIELD_GAP);
 
     Some(
-        container(cards)
+        container(scrollable(cards).anchor_bottom())
             .padding(sizes::CONTROL_GAP)
             .align_right(Fill)
             .align_bottom(Fill)
@@ -22,16 +23,13 @@ pub(crate) fn panel(model: &ViewModel) -> Option<Element<'_, u64>> {
     )
 }
 
-fn card(item: &Notification) -> Element<'_, u64> {
+/// Render a dismissible message with a border indicating its severity.
+fn notification_card(item: &Notification) -> Element<'_, u64> {
     let id = item.id;
     let error = item.error;
-    let close = button(text("×").size(sizes::WINDOW_GLYPH).center().width(Fill).height(Fill))
-        .width(sizes::BUTTON_HEIGHT)
-        .height(sizes::BUTTON_HEIGHT)
-        .padding(sizes::GLYPH_PADDING)
-        .style(button::text)
-        .on_press(id);
-    let body = container(scrollable(text(item.message.clone()).size(typography::NORMAL).width(Fill)))
+    let close = close_button(move || id);
+    let message = text(item.message.as_str()).size(typography::NORMAL).width(Fill);
+    let body = container(scrollable(message))
         .width(Fill)
         .max_height(sizes::NOTIFICATION_BODY_HEIGHT);
     let card = container(row![body, close].align_y(Alignment::Center).spacing(sizes::TOOL_GAP))

@@ -11,5 +11,10 @@ pub(crate) fn apply_patch(mut load: ShellLoad, patch: ShellLoadPatch) -> Option<
             *component = value;
         }
     }
+    normalize(load)
+}
+
+/// Keeps a shell load only when at least one component is nonzero.
+pub(crate) fn normalize(load: ShellLoad) -> Option<ShellLoad> {
     (load.uniform != [0.0; 3]).then_some(load)
 }

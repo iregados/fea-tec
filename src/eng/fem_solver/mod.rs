@@ -4,6 +4,7 @@ mod assembly;
 mod equations;
 mod frame;
 mod loads;
+mod post_processor;
 mod recovery;
 mod shell;
 mod solve;

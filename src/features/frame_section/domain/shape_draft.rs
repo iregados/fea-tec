@@ -20,6 +20,7 @@ impl FrameSectionKind {
         Self::HollowRectangular,
     ];
 
+    /// Create blank text fields for this shape.
     pub fn empty_input(self) -> ShapeDraft {
         match self {
             FrameSectionKind::Rectangular => ShapeDraft::Rectangular {
@@ -56,6 +57,7 @@ impl FrameSectionKind {
         }
     }
 
+    /// Identify the shape represented by the dimension fields.
     pub fn from_input(input: &ShapeDraft) -> Self {
         match input {
             ShapeDraft::Rectangular { .. } => Self::Rectangular,
@@ -69,6 +71,7 @@ impl FrameSectionKind {
 }
 
 impl std::fmt::Display for FrameSectionKind {
+    /// Provide the section type label for the editor.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Rectangular => "Rectangular",

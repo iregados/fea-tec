@@ -41,15 +41,14 @@ pub(super) fn view<'a>(
     let draft = model.properties_draft();
     let edits = &draft.edits;
 
-    let mut apply = text_button("Apply");
-    if edits.pending() {
-        apply = apply.on_press(Message::SaveProperties);
-    }
-
     let geo_nodes = &geometry.nodes;
     let geo_frames = &geometry.frames;
     let available = PropertySection::available(!nodes.is_empty(), !frames.is_empty(), !shells.is_empty());
     let active = model.active_section(&available);
+    let mut apply = text_button("Apply");
+    if model.pending(active).is_some() {
+        apply = apply.on_press(Message::ApplyProperty);
+    }
     let (count, entity) = match active {
         PropertySection::Geometry
         | PropertySection::Restraint
@@ -85,7 +84,7 @@ pub(super) fn view<'a>(
             restraint::view(model, nodes, &data.assignments.restraints, edits.dofs)
         }
         PropertySection::NodeLoad => {
-            node_load::view(dark, model, data, &edits.node)
+            node_load::view(dark, model, data, edits.node.as_ref())
         }
         PropertySection::NodeLocalAxes => {
             node_local_axes::view(model, nodes, geo_nodes, &edits.node_axes)
@@ -97,10 +96,10 @@ pub(super) fn view<'a>(
             shell_assignment::view(dark, model, geometry, data, draft)
         }
         PropertySection::FrameLoad => {
-            frame_load::view(dark, model, data, &edits.frame)
+            frame_load::view(dark, model, data, edits.frame.as_ref())
         }
         PropertySection::ShellLoad => {
-            shell_load::view(dark, model, data, &edits.shell)
+            shell_load::view(dark, model, data, edits.shell.as_ref())
         }
         PropertySection::ShellLocalAxes => shell_local_axes::view(
             model, shells, &geometry.shells, edits.shell_angle.as_ref(),

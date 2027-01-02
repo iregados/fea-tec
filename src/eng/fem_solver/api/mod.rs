@@ -3,6 +3,9 @@ mod solve;
 pub(crate) mod validate;
 
 use crate::models::{FrameId, NodeId, ShellId, load::LoadCaseId};
+pub(crate) use super::post_processor::{
+    SolvedCase, deformed_shape, frame_diagrams, shell_contours,
+};
 pub(crate) use solve::solve_linear;
 
 /// Per-node global components in translation/rotation order X, Y, Z.

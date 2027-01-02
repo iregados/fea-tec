@@ -1,19 +1,19 @@
-use crate::core::domain::viewport::{is_load_axis_selected, selected_shell_load_component};
-use crate::models::utils::EntityStore;
 use std::sync::{Arc, Weak};
 
 use iced::wgpu;
 
 use super::instance_buffer;
-use crate::models::geometry::{Frame, GLOBAL_AXES, Node, Shell, ShellNodes};
-use crate::models::load::{LoadCoordSystem, FrameLoad, LoadCase, NodeLoad, ShellLoad};
-use crate::models::viewport::LoadAxis;
+use crate::app::state::{
+    EntityId, EntityStore, Frame, FrameId, FrameLoad, GLOBAL_AXES, LoadAxis, LoadCase,
+    LoadCoordSystem, Node, NodeId, NodeLoad, Shell, ShellId, ShellLoad, ShellNodes,
+};
+use crate::core::domain::viewport::{is_load_axis_selected, selected_shell_load_component};
 
-pub(super) type NodeBatch = LoadBatch<crate::models::geometry::NodeId, NodeLoad, 28, 6>;
+pub(super) type NodeBatch = LoadBatch<NodeId, NodeLoad, 28, 6>;
 // Three quads for the distribution outline and five for arrows.
-pub(super) type FrameBatch = LoadBatch<crate::models::geometry::FrameId, FrameLoad, 40, 48>;
+pub(super) type FrameBatch = LoadBatch<FrameId, FrameLoad, 40, 48>;
 // One instance per loaded face, up to four tight arrow quads.
-pub(super) type ShellBatch = LoadBatch<crate::models::geometry::ShellId, ShellLoad, 60, 24>;
+pub(super) type ShellBatch = LoadBatch<ShellId, ShellLoad, 60, 24>;
 
 impl ShellBatch {
     pub(super) const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -24,12 +24,13 @@ impl ShellBatch {
         ],
     };
 
+    /// Uploads shell load glyphs when load cases, axis filter, or geometry change.
     pub(super) fn prepare<'a>(
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
-        shells: &crate::models::utils::EntityStore<crate::models::geometry::ShellId, Shell>,
+        nodes: &EntityStore<NodeId, Node>,
+        shells: &EntityStore<ShellId, Shell>,
     ) {
         self.update(ctx, (nodes.revision(), shells.revision()), loads, |case| &case.shell_loads, |id, load| {
             selected_shell_load_component(load, ctx.visible).and_then(|(i, value)| {
@@ -80,11 +81,12 @@ impl NodeBatch {
         attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
     };
 
+    /// Uploads node load glyphs when load cases, axis filter, or node positions change.
     pub(super) fn prepare<'a>(
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        nodes: &EntityStore<NodeId, Node>,
     ) {
         self.update(ctx, (nodes.revision(), 0), loads, |case| &case.node_loads, |node, load| {
             nodes.get(node).into_iter().flat_map(move |element| {
@@ -114,12 +116,13 @@ impl FrameBatch {
         attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32],
     };
 
+    /// Uploads frame load glyphs when load cases, axis filter, or geometry change.
     pub(super) fn prepare<'a>(
         &mut self,
         ctx: &PrepareContext<'_>,
         loads: impl Iterator<Item = &'a LoadCase> + Clone,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
-        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
+        nodes: &EntityStore<NodeId, Node>,
+        frames: &EntityStore<FrameId, Frame>,
     ) {
         self.update(ctx, (nodes.revision(), frames.revision()), loads, |case| &case.frame_loads, |frame, load| {
             frames.get(frame).and_then(|element| {
@@ -149,9 +152,10 @@ impl FrameBatch {
     }
 }
 
-impl<Id: crate::models::utils::EntityId + 'static, T, const B: usize, const V: u32> LoadBatch<Id, T, B, V> {
+impl<Id: EntityId + 'static, T, const B: usize, const V: u32> LoadBatch<Id, T, B, V> {
     const STRIDE: u64 = B as u64;
 
+    /// Creates a new load instance batch.
     pub(super) fn new(
         device: &wgpu::Device, bindings: wgpu::BindGroup, pipeline: wgpu::RenderPipeline,
     ) -> Self {
@@ -166,6 +170,7 @@ impl<Id: crate::models::utils::EntityId + 'static, T, const B: usize, const V: u
         }
     }
 
+    /// Rebuilds and uploads changed load instances when inputs or geometry revisions differ.
     fn update<'a, const N: usize, I: Iterator<Item = [[u8; 4]; N]>>(
         &mut self,
         ctx: &PrepareContext<'_>,
@@ -178,6 +183,7 @@ impl<Id: crate::models::utils::EntityId + 'static, T, const B: usize, const V: u
         let maps = loads.map(map).filter(|items| !items.is_empty());
         if self.visible_axis == ctx.visible
             && self.geometry_revision == geometry_revision
+            && self.uploaded.iter().all(|w| w.strong_count() > 0)
             && self.uploaded.iter().map(Weak::as_ptr).eq(maps.clone().map(Arc::as_ptr))
         {
             return;
@@ -216,6 +222,7 @@ impl<Id: crate::models::utils::EntityId + 'static, T, const B: usize, const V: u
         self.uploaded.extend(maps.map(Arc::downgrade));
     }
 
+    /// Draws all load instances in the current render pass.
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if !self.instances.is_empty() {
             pass.set_pipeline(&self.pipeline);

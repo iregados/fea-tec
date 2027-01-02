@@ -1,4 +1,4 @@
-use crate::eng::post_processor::{self, SolvedCase};
+use crate::eng::fem_solver::api::{self, SolvedCase};
 use crate::models::output::forces::shell_force::{ShellForceComponent, ShellForceView};
 
 /// Widens a constant shell force range for display.
@@ -28,7 +28,7 @@ pub(crate) fn build_view(
     if !result.has_shells() {
         return Err("There are no shells to display.".to_owned());
     }
-    let shells = post_processor::shell_contours(&result, component)
+    let shells = api::shell_contours(&result, component)
         .map_err(|_| format!("Could not construct the {component} contour."))?;
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;

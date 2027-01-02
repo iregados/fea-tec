@@ -95,13 +95,14 @@ pub(super) struct Prepared {
     dir_a: [[f64; 3]; 4],
     dir_b: [[f64; 3]; 4],
     half_h: f64,
-    a_x: f64,
-    b_x: f64,
     e_rr0: [f64; 12],
     e_ss0: [f64; 12],
     g_rs0: [f64; 12],
     e_rr_s: [f64; 12],
     e_ss_r: [f64; 12],
+    q_quad: [f64; 12],
+    g_rs_r: [f64; 12],
+    g_rs_s: [f64; 12],
 }
 
 pub(super) struct ShearTying {
@@ -159,14 +160,12 @@ pub(super) fn eval_point(
         let base = 5 * k;
         for c in 0..3 {
             let tidx = 3 * k + c;
-            let q_quad = prep.a_x * prep.a_x * prep.e_rr0[tidx]
-                + prep.a_x * prep.b_x * prep.g_rs0[tidx]
-                + prep.b_x * prep.b_x * prep.e_ss0[tidx];
+            let q_quad = prep.q_quad[tidx];
             let e_rr_m = prep.e_rr0[tidx] + s * prep.e_rr_s[tidx] + s * s * q_quad;
             let e_ss_m = prep.e_ss0[tidx] + r * prep.e_ss_r[tidx] + r * r * q_quad;
             let g_rs_m = prep.g_rs0[tidx]
-                + r * (2.0 * prep.a_x * prep.e_rr0[tidx] + prep.b_x * prep.g_rs0[tidx])
-                + s * (prep.a_x * prep.g_rs0[tidx] + 2.0 * prep.b_x * prep.e_ss0[tidx])
+                + r * prep.g_rs_r[tidx]
+                + s * prep.g_rs_s[tidx]
                 + 2.0 * r * s * q_quad;
 
             b_cov[base + c][0] = e_rr_m + t * dh_dr[k] * g_r1[c];
@@ -255,7 +254,7 @@ pub(super) fn prepare(
     let g12 = dot(x_r, x_s);
     let g22 = dot(x_s, x_s);
     let det_g = g11 * g22 - g12 * g12;
-    if !det_g.is_finite() || det_g <= GEOM_TOL {
+    if !det_g.is_finite() || det_g <= GEOM_TOL * g11 * g22 {
         return Err(Error::Assembly);
     }
     let dr = dot(x_d, x_r);
@@ -269,17 +268,26 @@ pub(super) fn prepare(
     let mut g_rs0 = [0.0; 12];
     let mut e_rr_s = [0.0; 12];
     let mut e_ss_r = [0.0; 12];
+    let mut q_quad = [0.0; 12];
+    let mut g_rs_r = [0.0; 12];
+    let mut g_rs_s = [0.0; 12];
     let s_r = [-0.25, 0.25, 0.25, -0.25];
     let s_s = [-0.25, -0.25, 0.25, 0.25];
     let s_d = [0.25, -0.25, 0.25, -0.25];
     for k in 0..4 {
         for c in 0..3 {
             let idx = 3 * k + c;
-            e_rr0[idx] = s_r[k] * x_r[c];
-            e_ss0[idx] = s_s[k] * x_s[c];
-            g_rs0[idx] = s_s[k] * x_r[c] + s_r[k] * x_s[c];
+            let err0 = s_r[k] * x_r[c];
+            let ess0 = s_s[k] * x_s[c];
+            let grs0 = s_s[k] * x_r[c] + s_r[k] * x_s[c];
+            e_rr0[idx] = err0;
+            e_ss0[idx] = ess0;
+            g_rs0[idx] = grs0;
             e_rr_s[idx] = s_d[k] * x_r[c] + s_r[k] * x_d[c];
             e_ss_r[idx] = s_d[k] * x_s[c] + s_s[k] * x_d[c];
+            q_quad[idx] = a_x * a_x * err0 + a_x * b_x * grs0 + b_x * b_x * ess0;
+            g_rs_r[idx] = 2.0 * a_x * err0 + b_x * grs0;
+            g_rs_s[idx] = a_x * grs0 + 2.0 * b_x * ess0;
         }
     }
 
@@ -309,13 +317,14 @@ pub(super) fn prepare(
         dir_a,
         dir_b,
         half_h,
-        a_x,
-        b_x,
         e_rr0,
         e_ss0,
         g_rs0,
         e_rr_s,
         e_ss_r,
+        q_quad,
+        g_rs_r,
+        g_rs_s,
     })
 }
 

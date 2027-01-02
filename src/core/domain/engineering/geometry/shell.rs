@@ -148,6 +148,30 @@ pub(crate) fn resolve_shell_geometry_changes(
     Ok(())
 }
 
+/// Computes the oriented half-thickness extrusion vector for a shell.
+pub(crate) fn shell_extrusion_offset(
+    shell: &Shell,
+    thickness_m: f64,
+    nodes: &EntityStore<NodeId, Node>,
+) -> Option<[f32; 3]> {
+    let half = thickness_m * 0.5;
+    let ids = match shell.nodes {
+        ShellNodes::Triangle([a, b, c]) => [a, b, c, c],
+        ShellNodes::Quad(ids) => ids,
+    };
+    let [a, b, c, d] = [
+        nodes.get(ids[0])?.position,
+        nodes.get(ids[1])?.position,
+        nodes.get(ids[2])?.position,
+        nodes.get(ids[3])?.position,
+    ];
+    let diag1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let diag2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+    let normal = unit(cross(diag1, diag2))?;
+    let offset = normal.map(|v| (v * half) as f32);
+    (offset != [0.0; 3]).then_some(offset)
+}
+
 /// Computes the cross product of two vectors.
 fn cross([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
     [b * z - c * y, c * x - a * z, a * y - b * x]

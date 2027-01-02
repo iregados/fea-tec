@@ -1,5 +1,7 @@
 pub(crate) const DEFAULT_PIXELS_PER_UNIT: f64 = 32.0;
 pub(crate) const CAMERA_FIT_RATIO: f64 = 0.9;
+pub(crate) const CAMERA_ZOOM_FACTOR: f64 = 1.2;
+pub(crate) const CAMERA_SCROLL_PIXELS_PER_STEP: f32 = 40.0;
 pub(crate) const NODE_RADIUS: f32 = 5.0;
 pub(crate) const FRAME_HALF_WIDTH: f32 = 1.25;
 pub(crate) const DEFORMATION_RATIO: f64 = 0.08;

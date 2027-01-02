@@ -1,16 +1,13 @@
 use std::sync::Arc;
 
-use crate::core::domain::definitions::frame_section::polygon;
-use crate::core::domain::form_validate::frame_section::{parse_frame_section, parse_frame_section_name};
-use crate::eng::section::{Polygon, SectionError, SectionMesh, SectionProperties};
+use crate::edit::model_ops::{FrameSectionDraft, SectionPreview};
+use crate::eng::section::{Polygon, SectionMesh, SectionProperties};
 use crate::models::definitions::frame_section::{EvaluatedFrameSection, FrameSection, FrameSectionId, FrameSectionShape};
 
 use super::{FrameSectionKind, ShapeDraft};
 
-#[derive(Default)]
-pub(in crate::features::frame_section) enum EvalState {
-    #[default]
-    Idle,
+enum EvalState {
+    Incomplete(&'static str),
     Loading {
         polygon: Polygon,
     },
@@ -26,7 +23,6 @@ pub(crate) struct EvalJob {
     pub session_id: u64,
     pub draft_id: u64,
     pub seq: u64,
-    pub shape: FrameSectionShape,
 }
 
 pub(in crate::features::frame_section) struct Draft {
@@ -36,17 +32,11 @@ pub(in crate::features::frame_section) struct Draft {
     pub shape: Option<ShapeDraft>,
     pub existing: bool,
     pub eval_seq: u64,
-    pub eval: EvalState,
+    eval: EvalState,
 }
 
 impl Draft {
-    pub fn evaluation_failed(&mut self, polygon: Polygon) {
-        self.eval = EvalState::Failed {
-            polygon,
-            error: "Section evaluation stopped. Edit a dimension to retry.",
-        };
-    }
-
+    /// Start a blank section without a selected shape.
     pub(super) fn new(id: u64, frame_section_id: FrameSectionId, name: String) -> Self {
         Self {
             id,
@@ -55,10 +45,11 @@ impl Draft {
             shape: None,
             existing: false,
             eval_seq: 0,
-            eval: EvalState::Idle,
+            eval: EvalState::Incomplete("Select a section type."),
         }
     }
 
+    /// Initialize the editor from an existing evaluated section.
     pub fn from_frame_section(id: u64, item: FrameSection) -> Self {
         Self {
             id,
@@ -71,75 +62,89 @@ impl Draft {
         }
     }
 
+    /// Identify the selected shape for the type field.
     pub fn kind(&self) -> Option<FrameSectionKind> {
         self.shape.as_ref().map(FrameSectionKind::from_input)
     }
 
-    pub fn set_kind(&mut self, kind: FrameSectionKind) -> bool {
+    /// Initialize the dimension fields once for a new section.
+    pub fn set_kind(&mut self, kind: FrameSectionKind) {
         if self.shape.is_some() {
-            return false;
+            return;
         }
         self.shape = Some(kind.empty_input());
-        true
+        self.eval = EvalState::Incomplete("Fill in all section dimensions.");
     }
 
-    pub fn parse_shape(&self) -> Result<FrameSectionShape, &'static str> {
-        let Some(shape) = &self.shape else {
-            return Err("Select a section type.");
+    /// Borrow the latest preview for saving without re-parsing the dimensions.
+    pub fn save_input(&self) -> FrameSectionDraft<'_> {
+        let geometry = match &self.eval {
+            EvalState::Ready(section) => Ok(section),
+            EvalState::Loading { .. } => Err("Wait for section properties to finish computing."),
+            EvalState::Incomplete(error) | EvalState::Failed { error, .. } => Err(*error),
         };
-        parse_frame_section(shape)
+        FrameSectionDraft { id: self.frame_section_id, name: &self.name, geometry }
     }
 
-    pub fn prepare_evaluation(&mut self, session_id: u64) -> Option<EvalJob> {
-        self.eval_seq += 1;
-        let Ok(shape) = self.parse_shape() else {
-            self.eval = EvalState::Idle;
-            return None;
-        };
-        if matches!(&self.eval, EvalState::Ready(frame_section) if frame_section.shape() == shape) {
-            return None;
+    /// Return the shape whose properties can be reused.
+    pub fn ready_shape(&self) -> Option<FrameSectionShape> {
+        match &self.eval {
+            EvalState::Ready(section) => Some(section.shape()),
+            _ => None,
         }
-        self.eval = EvalState::Loading { polygon: polygon(shape) };
-        Some(EvalJob {
-            session_id,
-            draft_id: self.id,
-            seq: self.eval_seq,
-            shape,
-        })
     }
 
-    pub fn apply_eval_result(
-        &mut self,
-        shape: FrameSectionShape,
-        result: Result<Arc<EvaluatedFrameSection>, SectionError>,
-    ) {
-        self.eval = match result {
-            Ok(frame_section) => EvalState::Ready(frame_section),
-            Err(error) => EvalState::Failed {
-                polygon: polygon(shape),
-                error: frame_section_error_message(error),
-            },
-        };
+    /// Record invalid text or start a preview for changed dimensions.
+    pub fn start_preview(&mut self, preview: SectionPreview) -> Option<FrameSectionShape> {
+        match preview {
+            SectionPreview::Evaluate(shape, polygon) => {
+                self.eval_seq += 1;
+                self.eval = EvalState::Loading { polygon };
+                Some(shape)
+            }
+            SectionPreview::Unchanged => None,
+            SectionPreview::Incomplete(error) => {
+                self.eval_seq += 1;
+                self.eval = EvalState::Incomplete(error);
+                None
+            }
+        }
     }
 
+    /// Keep the outline visible if the evaluation fails.
+    pub fn finish_preview(&mut self, result: Result<Arc<EvaluatedFrameSection>, &'static str>) {
+        match result {
+            Ok(section) => self.eval = EvalState::Ready(section),
+            Err(error) => {
+                let previous = std::mem::replace(&mut self.eval, EvalState::Incomplete(error));
+                if let EvalState::Loading { polygon } = previous {
+                    self.eval = EvalState::Failed { polygon, error };
+                }
+            }
+        }
+    }
+
+    /// Distinguish loading and completed drawings for the same dimensions.
     pub fn eval_tag(&self) -> u8 {
         match self.eval {
-            EvalState::Idle => 0,
+            EvalState::Incomplete(_) => 0,
             EvalState::Loading { .. } => 1,
             EvalState::Ready(_) => 2,
             EvalState::Failed { .. } => 3,
         }
     }
 
+    /// Borrow the outline while loading or showing a result.
     pub fn polygon(&self) -> Option<&Polygon> {
         match &self.eval {
-            EvalState::Idle => None,
+            EvalState::Incomplete(_) => None,
             EvalState::Ready(frame_section) => Some(frame_section.polygon()),
             EvalState::Loading { polygon, .. }
             | EvalState::Failed { polygon, .. } => Some(polygon),
         }
     }
 
+    /// Borrow the mesh of a completed preview.
     pub fn mesh(&self) -> Option<&SectionMesh> {
         match &self.eval {
             EvalState::Ready(frame_section) => Some(frame_section.mesh()),
@@ -147,6 +152,7 @@ impl Draft {
         }
     }
 
+    /// Borrow the computed properties for the readout.
     pub fn properties(&self) -> Option<&SectionProperties> {
         match &self.eval {
             EvalState::Ready(frame_section) => Some(frame_section.properties()),
@@ -154,41 +160,16 @@ impl Draft {
         }
     }
 
+    /// Report whether a preview is pending.
     pub fn is_loading(&self) -> bool {
         matches!(self.eval, EvalState::Loading { .. })
     }
 
+    /// Return the latest evaluation failure for display.
     pub fn eval_error(&self) -> Option<&'static str> {
         match &self.eval {
             EvalState::Failed { error, .. } => Some(error),
             _ => None,
         }
-    }
-
-    pub(super) fn frame_section(&self) -> Result<FrameSection, &'static str> {
-        let name = parse_frame_section_name(&self.name)?;
-        let shape = self.parse_shape()?;
-        match &self.eval {
-            EvalState::Ready(frame_section) if frame_section.shape() == shape => Ok(FrameSection {
-                id: self.frame_section_id,
-                name,
-                geometry: frame_section.clone(),
-            }),
-            EvalState::Loading { .. } => {
-                Err("Wait for section properties to finish computing.")
-            }
-            EvalState::Failed { error, .. } => Err(error),
-            _ => Err("Enter valid section dimensions."),
-        }
-    }
-}
-
-fn frame_section_error_message(error: SectionError) -> &'static str {
-    match error {
-        SectionError::TooFewVertices => "Section polygon has too few vertices.",
-        SectionError::NonFiniteCoordinate => "Section dimensions produce non-finite coordinates.",
-        SectionError::InvalidGeometry => "Section geometry is invalid.",
-        SectionError::DegenerateArea => "Section area is zero or degenerate.",
-        SectionError::SolverFailed => "Section property solver failed.",
     }
 }

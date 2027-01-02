@@ -1,8 +1,7 @@
 use iced::widget::{button, column, container, mouse_area, row, text, tooltip};
 use iced::{Alignment, Element, Fill, border, mouse::Interaction};
 
-use super::scrollable;
-
+use super::{Icon, icon, scrollable, tooltip::with_hint};
 use crate::core::theme::{colors, sizes, typography};
 
 pub(crate) fn list<'a, M: 'a>(
@@ -29,26 +28,23 @@ pub(crate) fn list<'a, M: 'a>(
         .into()
 }
 
-pub(crate) fn list_delete<'a, M: Clone + 'static>(
+pub(crate) fn list_delete<'a, M: Clone + 'a>(
     dark: bool,
-    hint: &'static str,
-    delete: impl Fn() -> M + 'a,
+    hint: &'a str,
+    on_press: impl Fn() -> M + 'a,
 ) -> Element<'a, M> {
-    tooltip(
-        button(super::icon(dark, super::Icon::Trash))
+    with_hint(
+        button(icon(dark, Icon::Trash))
             .padding(sizes::ICON_PADDING)
             .style(|_, _| button::Style::default())
-            .on_press_with(delete),
-        text(hint).size(typography::SMALL),
+            .on_press_with(on_press),
+        hint,
         tooltip::Position::Bottom,
     )
-    .delay(super::TOOLTIP_DELAY)
-    .style(container::rounded_box)
-    .into()
 }
 
 pub(crate) fn list_item<'a, M: Clone + 'a>(
-    label: String,
+    label: impl text::IntoFragment<'a>,
     selected: bool,
     on_select: impl Fn() -> M + 'a,
     action: Option<Element<'a, M>>,

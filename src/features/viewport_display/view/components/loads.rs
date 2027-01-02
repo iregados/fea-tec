@@ -1,13 +1,12 @@
 use iced::widget::{column, row, text};
 use iced::{Alignment, Element};
 
-use super::super::super::domain::{NamedOption, Popover};
+use super::super::super::domain::{LoadCaseOption, Popover};
 use super::super::Message;
 use super::panel::pill_frame;
+use crate::app::state::{LoadAxis, LoadCaseId, LoadKind, Visibility};
 use crate::core::components::{Icon, button_group, dropdown, icon_button, toggle};
 use crate::core::theme::{sizes, typography};
-use crate::models::load::LoadCaseId;
-use crate::models::viewport::{LoadAxis, LoadKind, Visibility};
 
 const LOAD_AXES: [LoadAxis; 6] = [
     LoadAxis::GlobalX,
@@ -18,7 +17,8 @@ const LOAD_AXES: [LoadAxis; 6] = [
     LoadAxis::Local3,
 ];
 
-pub(super) fn pill<'a>(
+/// Render the load overlay toggle pill and popover trigger.
+pub(super) fn loads_pill<'a>(
     dark: bool,
     v: Visibility,
     first_case: Option<LoadCaseId>,
@@ -26,8 +26,9 @@ pub(super) fn pill<'a>(
 ) -> Element<'a, Message> {
     pill_frame(
         row![
-            icon_button(dark, Icon::Loads, "Toggle show loads", v.loads, || {})
-                .map(move |()| Message::ToggleLoads(v.loads, first_case)),
+            icon_button(dark, Icon::Loads, "Toggle show loads", v.loads, move || {
+                Message::ToggleLoads(v.loads, first_case)
+            }),
             icon_button(
                 dark,
                 if open {
@@ -37,30 +38,33 @@ pub(super) fn pill<'a>(
                 },
                 "Load display options",
                 open,
-                || {},
-            )
-            .map(|()| Message::TogglePopover(Popover::Loads)),
+                || Message::TogglePopover(Popover::Loads),
+            ),
         ]
         .align_y(Alignment::Center)
         .spacing(sizes::NAV_GAP),
     )
 }
 
-pub(super) fn popover<'a>(
+/// Render the load display filter and case selection popover.
+pub(super) fn loads_popover<'a>(
     v: Visibility,
-    choices: Vec<NamedOption<LoadCaseId>>,
-    selected: Option<NamedOption<LoadCaseId>>,
+    first_case: Option<LoadCaseId>,
+    choices: Vec<LoadCaseOption>,
+    selected: Option<LoadCaseOption>,
 ) -> Element<'a, Message> {
     column![
         button_group(
             [LoadKind::Node, LoadKind::Frame, LoadKind::Shell],
             Some(v.load_kind),
-            Message::SelectLoadKind,
+            move |kind| Message::SelectLoadKind(kind, first_case),
         ),
         text("Load case").size(typography::NORMAL),
         dropdown(choices, selected, "", |opt| Message::SelectLoadCase(opt.id)),
         text("Direction").size(typography::NORMAL),
-        button_group(LOAD_AXES, v.load_axis, Message::ToggleLoadAxis),
+        button_group(LOAD_AXES, v.load_axis, move |axis| {
+            Message::ToggleLoadAxis(axis, first_case)
+        }),
         toggle("Show values", v.values, Message::SetLoadValues),
     ]
     .spacing(sizes::FIELD_GAP)

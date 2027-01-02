@@ -20,19 +20,19 @@ impl App {
     /// Request the selected deformed shape for the current project.
     pub(in crate::app) fn request_deformed_shape(&mut self) -> OutputTask<DeformedView> {
         let snapshot = self.output_snapshot();
-        self.deformed_shape.show(|| snapshot)
+        self.deformed_shape.start_load(snapshot)
     }
 
     /// Request the selected frame diagram for the current project.
     pub(in crate::app) fn request_frame_diagram(&mut self) -> OutputTask<FrameForceView> {
         let snapshot = self.output_snapshot();
-        self.frame_diagram.show(|| snapshot)
+        self.frame_diagram.start_load(snapshot)
     }
 
     /// Request the selected shell diagram for the current project.
     pub(in crate::app) fn request_shell_diagram(&mut self) -> OutputTask<ShellForceView> {
         let snapshot = self.output_snapshot();
-        self.shell_diagram.show(|| snapshot)
+        self.shell_diagram.start_load(snapshot)
     }
 
     /// Switch to the shell diagram while retaining the selected case.
@@ -59,9 +59,9 @@ impl App {
 
     /// Invalidate analysis views and result overlays.
     pub(crate) fn clear_results(&mut self) {
-        self.deformed_shape.clear();
-        self.frame_diagram.clear();
-        self.shell_diagram.clear();
+        self.deformed_shape.cancel_pending();
+        self.frame_diagram.cancel_pending();
+        self.shell_diagram.cancel_pending();
         self.overlay.clear_results();
     }
 }

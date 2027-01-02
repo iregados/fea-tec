@@ -4,7 +4,7 @@ use iced::alignment::Vertical;
 use iced::widget::{Space, button, column, container, row, scrollable, stack, text};
 use iced::{Element, Fill, Padding};
 
-use super::panel::tool_divider;
+use super::{style, tool_divider};
 use crate::core::theme::{colors, sizes, typography};
 
 pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 'a>(
@@ -52,7 +52,7 @@ pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 
     let strip = scrollable(row(tabs).spacing(sizes::NAV_GAP))
         .direction(scrollable::Direction::Horizontal(scrollbar))
         .width(Fill)
-        .style(super::style::scroll_style(sizes::TAB_SCROLLBAR_RADIUS));
+        .style(style::scroll_style(sizes::TAB_SCROLLBAR_RADIUS));
 
     column![strip, tool_divider(Fill, sizes::DIVIDER)]
         .width(Fill)
@@ -61,23 +61,11 @@ pub(crate) fn tab_selector<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 
 
 fn tab_style(active: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |theme, status| {
-        let palette = colors::get(theme);
-        let background = match status {
-            button::Status::Pressed => Some(palette.tool_pressed.into()),
-            button::Status::Hovered => Some(palette.tool_hover.into()),
-            _ => None,
-        };
-        let text_color = if active {
-            palette.accent
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            palette.text
-        } else {
-            palette.muted
-        };
-        button::Style {
-            background,
-            text_color,
-            ..Default::default()
+        let mut style = style::flat_button_style(theme, status);
+        style.border = Default::default();
+        if active {
+            style.text_color = colors::get(theme).accent;
         }
+        style
     }
 }

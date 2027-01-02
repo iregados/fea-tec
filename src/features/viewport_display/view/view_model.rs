@@ -1,6 +1,5 @@
-use super::super::domain::Popover;
-use crate::models::load::LoadCaseId;
-use crate::models::viewport::{LoadAxis, LoadKind, Visibility};
+use super::super::domain::{DisplaySection, Popover};
+use crate::app::state::{LoadAxis, LoadCaseId, LoadKind, Visibility};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Message {
@@ -9,11 +8,11 @@ pub(crate) enum Message {
     ToggleTree,
     SetVisibility(Visibility),
     ToggleLoads(bool, Option<LoadCaseId>),
-    SelectLoadKind(LoadKind),
-    ToggleLoadAxis(LoadAxis),
+    SelectLoadKind(LoadKind, Option<LoadCaseId>),
+    ToggleLoadAxis(LoadAxis, Option<LoadCaseId>),
     SetLoadValues(bool),
     SelectLoadCase(LoadCaseId),
-    Fold(usize),
+    Fold(DisplaySection),
 }
 
 pub(crate) struct ViewModel {
@@ -24,6 +23,7 @@ pub(crate) struct ViewModel {
 }
 
 impl Default for ViewModel {
+    /// Build default viewport display preferences with all sections expanded.
     fn default() -> Self {
         Self {
             popover: None,
@@ -57,50 +57,65 @@ impl Default for ViewModel {
 }
 
 impl ViewModel {
-    pub(super) fn popover(&self) -> Option<Popover> {
+    /// Return the currently open popover, if any.
+    pub(super) fn active_popover(&self) -> Option<Popover> {
         self.popover
     }
 
-    pub(crate) fn close(&mut self) {
+    /// Close any open display or load popover.
+    pub(crate) fn close_popover(&mut self) {
         self.popover = None;
     }
 
+    /// Return current visibility with shell-owned load overlay state applied.
     pub(crate) fn visibility(&self, loads: bool) -> Visibility {
         Visibility { loads, ..self.visibility }
     }
 
+    /// Persist local display preferences without overriding shell-owned load visibility.
     fn set_visibility(&mut self, value: Visibility) {
-        // The shell owns load visibility. Only persist local display preferences.
         self.visibility = Visibility { loads: false, ..value };
     }
 
+    /// Return the currently selected load case for overlay rendering.
     pub(crate) fn displayed_case(&self) -> Option<LoadCaseId> {
         self.displayed_case
     }
 
-    pub(super) fn collapsed(&self, index: usize) -> bool {
-        self.collapsed[index]
+    /// Report whether the given display section is collapsed.
+    pub(super) fn is_section_collapsed(&self, section: DisplaySection) -> bool {
+        self.collapsed[section.index()]
     }
 
+    /// Select a fallback load case when none is currently active.
+    fn ensure_displayed_case(&mut self, fallback: Option<LoadCaseId>) {
+        if self.displayed_case.is_none() {
+            self.displayed_case = fallback;
+        }
+    }
+
+    /// Clear transient load case and popover state when switching models.
     pub(crate) fn reset_for_model(&mut self) {
         self.displayed_case = None;
         self.popover = None;
     }
 
+    /// Keep the active load case valid after load case edits or deletions.
     pub(crate) fn retain_load_cases(&mut self, ids: &[LoadCaseId]) {
         if let Some(id) = self.displayed_case && !ids.contains(&id) {
-            self.displayed_case = None;
+            self.displayed_case = ids.first().copied();
         }
     }
 
-    pub(crate) fn update(&mut self, message: Message) -> Option<bool> {
+    /// Apply a UI message and return whether the load overlay should be shown.
+    pub(crate) fn handle_message(&mut self, message: Message) -> Option<bool> {
         match message {
             Message::TogglePopover(target) => {
                 self.popover = (self.popover != Some(target)).then_some(target);
                 None
             }
             Message::Close => {
-                self.close();
+                self.close_popover();
                 None
             }
             Message::ToggleTree => None,
@@ -110,19 +125,25 @@ impl ViewModel {
             }
             Message::ToggleLoads(visible, first_case) => {
                 let show = !visible;
-                if show && let Some(id) = first_case && self.displayed_case.is_none() {
-                    self.displayed_case = Some(id);
+                if show {
+                    self.ensure_displayed_case(first_case);
                 }
                 Some(show)
             }
-            Message::SelectLoadKind(load_kind) => {
+            Message::SelectLoadKind(load_kind, first_case) => {
                 self.set_visibility(Visibility { load_kind, ..self.visibility });
+                self.ensure_displayed_case(first_case);
                 Some(true)
             }
-            Message::ToggleLoadAxis(axis) => {
+            Message::ToggleLoadAxis(axis, first_case) => {
                 let load_axis = (self.visibility.load_axis != Some(axis)).then_some(axis);
                 self.set_visibility(Visibility { load_axis, ..self.visibility });
-                load_axis.is_some().then_some(true)
+                if load_axis.is_some() {
+                    self.ensure_displayed_case(first_case);
+                    Some(true)
+                } else {
+                    None
+                }
             }
             Message::SetLoadValues(values) => {
                 self.set_visibility(Visibility { values, ..self.visibility });
@@ -132,8 +153,8 @@ impl ViewModel {
                 self.displayed_case = Some(id);
                 Some(true)
             }
-            Message::Fold(index) => {
-                self.collapsed[index] ^= true;
+            Message::Fold(section) => {
+                self.collapsed[section.index()] ^= true;
                 None
             }
         }

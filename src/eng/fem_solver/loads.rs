@@ -13,8 +13,8 @@ pub(super) fn node(problem: &Problem<'_>) -> Result<Mat<f64>, Error> {
             return Err(Error::InvalidLoadCase(case.id));
         }
         for (node, load) in case.node_loads.iter() {
-            let idx = problem.model.nodes.dense_index(node).ok_or(Error::InvalidNode(node))?;
-            let axes = problem.model.nodes.get(node).ok_or(Error::InvalidNode(node))?.local_axes;
+            let (idx, item) = problem.model.nodes.get_indexed(node).ok_or(Error::InvalidNode(node))?;
+            let axes = item.local_axes;
             for i in 0..3 {
                 let (force, moment) = match load.coord {
                     LoadCoordSystem::Local => (load.get(i), load.get(i + 3)),

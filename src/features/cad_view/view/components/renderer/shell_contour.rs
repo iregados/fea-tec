@@ -1,22 +1,23 @@
-use crate::core::domain::output::forces::shell_force::scale_range;
 use std::sync::{Arc, Weak};
 
 use iced::wgpu;
 
-use crate::models::output::forces::shell_force::{ShellForceCorners, ShellForceView};
+use crate::app::state::{ShellForceCorners, ShellForceView};
+use crate::core::domain::output::forces::shell_force::scale_range;
 
 pub(super) const SHELL_CONTOUR_DIVS: u32 = 2;
 const SHELL_STRIDE: u64 = 4 * size_of::<[f32; 4]>() as u64;
+const SLOT_PALETTE: usize = 32;
 
 #[derive(PartialEq, Eq)]
 struct RenderKey {
-    camera: [u32; 20],
+    camera: [u32; 17],
     palette: u32,
     size: [u32; 2],
     view_ptr: usize,
 }
 
-pub(super) struct Batch {
+pub(super) struct ShellContourBatch {
     format: wgpu::TextureFormat,
     contour_pipeline: wgpu::RenderPipeline,
     contour_bindings: wgpu::BindGroup,
@@ -34,7 +35,8 @@ pub(super) struct Batch {
     rendered: bool,
 }
 
-fn storage_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+/// Allocates a storage buffer for shell contour corner positions and scalars.
+fn create_contour_storage_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Shell contour corners"),
         size,
@@ -61,7 +63,8 @@ fn contour_bind_group(
     })
 }
 
-impl Batch {
+impl ShellContourBatch {
+    /// Creates a new offscreen shell contour batch.
     pub(super) fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -69,7 +72,7 @@ impl Batch {
         contour_pipeline: wgpu::RenderPipeline,
         blit_pipeline: wgpu::RenderPipeline,
     ) -> Self {
-        let storage = storage_buffer(device, SHELL_STRIDE);
+        let storage = create_contour_storage_buffer(device, SHELL_STRIDE);
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shell contour params"),
             size: size_of::<[f32; 4]>() as u64,
@@ -117,7 +120,7 @@ impl Batch {
             return;
         };
 
-        if self.uploaded.as_ptr() != Arc::as_ptr(view) {
+        if self.uploaded.strong_count() == 0 || self.uploaded.as_ptr() != Arc::as_ptr(view) {
             self.upload(device, queue, uniforms, view);
         }
 
@@ -132,9 +135,12 @@ impl Batch {
             self.resize_targets(device, fb_size);
         }
 
+        let mut camera = [0u32; 17];
+        camera[..6].copy_from_slice(&view_data[..6]);
+        camera[6..17].copy_from_slice(&view_data[8..19]);
         let key = RenderKey {
-            camera: view_data[..20].try_into().unwrap(),
-            palette: view_data[32],
+            camera,
+            palette: view_data[SLOT_PALETTE],
             size: fb_size,
             view_ptr: Arc::as_ptr(view) as usize,
         };
@@ -204,7 +210,7 @@ impl Batch {
             return;
         };
         if size.get() > self.storage.size() {
-            self.storage = storage_buffer(device, size.get().next_power_of_two());
+            self.storage = create_contour_storage_buffer(device, size.get().next_power_of_two());
             self.contour_bindings = contour_bind_group(
                 device, &self.contour_pipeline, uniforms, &self.storage, &self.params,
             );

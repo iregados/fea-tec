@@ -1,21 +1,26 @@
-use super::{Camera, FRAC_PI_2};
+use std::f64::consts::FRAC_PI_2;
+
+use super::Camera;
+use crate::app::state::{EntityStore, Node, NodeId};
 use crate::core::theme::sizes;
-use crate::models::geometry::{Node, NodeId};
-use crate::models::utils::EntityStore;
 
 impl Camera {
+    /// Returns the top-down XY plane camera.
     pub(super) fn xy() -> Self {
         Self { yaw: 0.0, elevation: FRAC_PI_2, ..Self::default() }
     }
 
+    /// Returns the front XZ plane camera.
     pub(super) fn xz() -> Self {
         Self { yaw: 0.0, elevation: 0.0, ..Self::default() }
     }
 
+    /// Returns the side YZ plane camera.
     pub(super) fn yz() -> Self {
         Self { yaw: FRAC_PI_2, elevation: 0.0, ..Self::default() }
     }
 
+    /// Fits the camera target and scale to frame all nodes within `viewport`.
     pub(super) fn fit(mut self, nodes: &EntityStore<NodeId, Node>, viewport: [f64; 2]) -> Self {
         let mut iter = nodes.values();
         let Some(first) = iter.next() else {

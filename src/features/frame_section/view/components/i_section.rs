@@ -1,11 +1,12 @@
 use iced::Element;
-use iced::widget::{column, text};
+use iced::widget::column;
 
 use super::super::view_model::{DimField, Message};
-use crate::core::components::input;
-use crate::core::theme::{sizes, typography};
+use crate::core::components::{field, input};
+use crate::core::theme::sizes;
 
-pub(super) fn inputs<'a>(
+/// Render the i section dimensions in metres.
+pub(super) fn i_section_dimensions<'a>(
     top_flange_width: &str,
     bottom_flange_width: &str,
     height: &str,
@@ -14,33 +15,30 @@ pub(super) fn inputs<'a>(
     web_thickness: &str,
 ) -> Element<'a, Message> {
     column![
-        column![
-            text("Height (h) [m]").size(typography::NORMAL),
+        field(
+            "Height (h) [m]",
             input("", height).on_input(|v| Message::EditDim(DimField::Height, v)),
-        ],
-        column![
-            text("Top flange width (bft) [m]").size(typography::NORMAL),
+        ),
+        field(
+            "Top flange width (bft) [m]",
             input("", top_flange_width).on_input(|v| Message::EditDim(DimField::TopFlangeWidth, v)),
-        ],
-        column![
-            text("Top flange thickness (tft) [m]").size(typography::NORMAL),
-            input("", top_flange_thickness)
-                .on_input(|v| Message::EditDim(DimField::TopFlangeThickness, v)),
-        ],
-        column![
-            text("Bottom flange width (bfb) [m]").size(typography::NORMAL),
-            input("", bottom_flange_width)
-                .on_input(|v| Message::EditDim(DimField::BottomFlangeWidth, v)),
-        ],
-        column![
-            text("Bottom flange thickness (tfb) [m]").size(typography::NORMAL),
-            input("", bottom_flange_thickness)
-                .on_input(|v| Message::EditDim(DimField::BottomFlangeThickness, v)),
-        ],
-        column![
-            text("Web thickness (tw) [m]").size(typography::NORMAL),
+        ),
+        field(
+            "Top flange thickness (tft) [m]",
+            input("", top_flange_thickness).on_input(|v| Message::EditDim(DimField::TopFlangeThickness, v)),
+        ),
+        field(
+            "Bottom flange width (bfb) [m]",
+            input("", bottom_flange_width).on_input(|v| Message::EditDim(DimField::BottomFlangeWidth, v)),
+        ),
+        field(
+            "Bottom flange thickness (tfb) [m]",
+            input("", bottom_flange_thickness).on_input(|v| Message::EditDim(DimField::BottomFlangeThickness, v)),
+        ),
+        field(
+            "Web thickness (tw) [m]",
             input("", web_thickness).on_input(|v| Message::EditDim(DimField::WebThickness, v)),
-        ],
+        ),
     ]
     .spacing(sizes::FIELD_GAP)
     .into()

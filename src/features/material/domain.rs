@@ -1,61 +1,53 @@
-use std::collections::HashSet;
-
-use crate::core::util::ids::DefinitionIds;
-use crate::core::domain::definitions::material::next_name;
-use crate::core::domain::form_validate::material::{parse_material, validated_shear};
-use crate::core::domain::form_validate::validate_name;
-use crate::models::definitions::material::{Material, MaterialId};
+use crate::app::state::{Material, MaterialId};
+use crate::edit::model_ops::{MaterialDraft, MaterialDraftIds};
 
 pub(super) struct Session {
-    ids: DefinitionIds,
+    pub ids: MaterialDraftIds,
     pub items: Vec<Draft>,
     pub selected: Option<usize>,
+    pub shear: Option<f64>,
     pub error: Option<String>,
 }
 
 impl Session {
-    pub fn new(items: Vec<Material>) -> Self {
-        let ids = DefinitionIds::new(items.iter().map(|item| item.id.0));
-        let drafts: Vec<Draft> = items.into_iter().map(Draft::from_material).collect();
-        let selected = drafts.len().checked_sub(1);
+    /// Select the requested material or the last row in the sorted snapshot.
+    pub fn new(items: Vec<Material>, selected: Option<MaterialId>) -> Self {
+        let ids = MaterialDraftIds::new(&items);
+        let selected = selected
+            .and_then(|id| items.iter().position(|item| item.id == id))
+            .or_else(|| items.len().checked_sub(1));
         Self {
             ids,
-            items: drafts,
+            items: items.into_iter().map(Draft::from_material).collect(),
             selected,
+            shear: None,
             error: None,
         }
     }
 
-    pub fn add(&mut self) {
-        let Some(id) = self.ids.allocate() else {
-            self.error = Some("No material IDs are available.".into());
-            return;
-        };
-        let index = self.items.len();
-        let name = next_name(self.items.iter().map(|item| item.name.as_str()));
-        self.items.push(Draft::new(MaterialId(id), name));
-        self.selected = Some(index);
+    /// Append a blank material and select it for editing.
+    pub fn add_material(&mut self, id: MaterialId, name: String) {
+        self.selected = Some(self.items.len());
+        self.items.push(Draft {
+            input: MaterialDraft {
+                id,
+                name,
+                gamma: String::new(),
+                young: String::new(),
+                poisson: String::new(),
+            },
+            existing: false,
+        });
+        self.shear = None;
         self.error = None;
     }
 
-    pub fn materials(&self) -> Result<Vec<Material>, (usize, &'static str)> {
-        let mut names = HashSet::with_capacity(self.items.len());
-        let mut materials = Vec::with_capacity(self.items.len());
-        for (index, draft) in self.items.iter().enumerate() {
-            let material = draft.material().map_err(|error| (index, error))?;
-            if !validate_name(&mut names, &material.name) {
-                return Err((index, "A material with this name already exists."));
-            }
-            materials.push(material);
-        }
-        Ok(materials)
-    }
-
-    pub fn delete(&mut self, index: usize) {
+    /// Preserve the selection or select the nearest remaining material.
+    pub fn delete_material(&mut self, index: usize) {
         self.items.remove(index);
         if let Some(selected) = self.selected {
             if selected == index {
-                self.selected = (!self.items.is_empty()).then(|| index.min(self.items.len() - 1));
+                self.selected = self.items.len().checked_sub(1).map(|last| index.min(last));
             } else if selected > index {
                 self.selected = Some(selected - 1);
             }
@@ -73,53 +65,22 @@ pub(crate) enum Field {
 }
 
 pub(super) struct Draft {
-    pub id: MaterialId,
-    pub name: String,
-    pub gamma: String,
-    pub young: String,
-    pub poisson: String,
+    pub input: MaterialDraft,
     pub existing: bool,
 }
 
 impl Draft {
-    pub fn new(id: MaterialId, name: String) -> Self {
+    /// Convert a saved material into editable text without changing the snapshot.
+    fn from_material(item: Material) -> Self {
         Self {
-            id,
-            name,
-            gamma: String::new(),
-            young: String::new(),
-            poisson: String::new(),
-            existing: false,
-        }
-    }
-
-    pub fn from_material(item: Material) -> Self {
-        Self {
-            id: item.id,
+            input: MaterialDraft {
+                id: item.id,
+                name: item.name,
+                gamma: item.gamma.to_string(),
+                young: item.young.to_string(),
+                poisson: item.poisson.to_string(),
+            },
             existing: true,
-            name: item.name,
-            gamma: item.gamma.to_string(),
-            young: item.young.to_string(),
-            poisson: item.poisson.to_string(),
         }
-    }
-
-    pub fn set_field(&mut self, field: Field, value: String) {
-        match field {
-            Field::Name => self.name = value,
-            Field::Gamma => self.gamma = value,
-            Field::Young => self.young = value,
-            Field::Poisson => self.poisson = value,
-        }
-    }
-
-    pub fn shear(&self) -> Option<f64> {
-        let young = self.young.trim().parse::<f64>().ok()?;
-        let poisson = self.poisson.trim().parse::<f64>().ok()?;
-        validated_shear(young, poisson).ok()
-    }
-
-    fn material(&self) -> Result<Material, &'static str> {
-        parse_material(self.id, &self.name, &self.gamma, &self.young, &self.poisson)
     }
 }

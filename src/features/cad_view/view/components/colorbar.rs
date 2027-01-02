@@ -1,12 +1,15 @@
-use crate::core::domain::output::forces::shell_force;
-use crate::core::domain::output::forces::shell_force::scale_range;
+use std::convert::Infallible;
+
 use iced::widget::{Space, column, container, row, space, text};
 use iced::{Element, Fill, Length::FillPortion, border};
 
-use crate::core::theme::{colors, sizes, typography};
 use crate::app::state::ViewportState;
+use crate::core::components::overlay_card;
+use crate::core::domain::output::forces::shell_force::{self, scale_range};
+use crate::core::theme::{colors, sizes, typography};
 
-pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
+/// Renders the bottom-docked shell contour colorbar when shell force results are active.
+pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, Infallible>> {
     let view = viewport
         .shell_force
         .as_deref()
@@ -44,27 +47,14 @@ pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
             scale_row = scale_row.push(space::horizontal());
         }
         scale_row = scale_row.push(
-            text(format_scale(min + span * frac))
+            text(format_contour_tick(min + span * frac))
                 .size(typography::CAPTION)
                 .style(colors::muted),
         );
     }
 
-    let card = container(
-        column![header, bar, scale_row].spacing(sizes::NAV_GAP),
-    )
-    .width(sizes::COLORBAR_WIDTH)
-    .padding(sizes::INSET)
-    .style(|theme| {
-        let palette = colors::get(theme);
-        container::Style::default()
-            .background(palette.panel)
-            .border(
-                border::rounded(sizes::TOOL_RADIUS)
-                    .width(sizes::DIVIDER)
-                    .color(palette.line),
-            )
-    });
+    let card = overlay_card(column![header, bar, scale_row].spacing(sizes::NAV_GAP))
+        .width(sizes::COLORBAR_WIDTH);
 
     Some(
         container(card)
@@ -75,7 +65,8 @@ pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
     )
 }
 
-fn format_scale(value: f64) -> String {
+/// Formats a numeric tick label for the shell contour colorbar.
+fn format_contour_tick(value: f64) -> String {
     let abs = value.abs();
     if abs < 1e-12 {
         "0".to_owned()

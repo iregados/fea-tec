@@ -3,11 +3,11 @@ use std::sync::{Arc, Weak};
 use iced::wgpu;
 
 use super::{STRIDE, instance_buffer};
-use crate::models::output::forces::frame_force::FrameForceView;
+use crate::app::state::FrameForceView;
 
 const SEGMENT_STRIDE: u64 = 2 * STRIDE;
 
-pub(super) struct Batch {
+pub(super) struct FrameDiagramBatch {
     pipeline: wgpu::RenderPipeline,
     bindings: wgpu::BindGroup,
     buffer: wgpu::Buffer,
@@ -15,7 +15,8 @@ pub(super) struct Batch {
     count: u32,
 }
 
-impl Batch {
+impl FrameDiagramBatch {
+    /// Creates a new frame internal force diagram batch.
     pub(super) fn new(
         device: &wgpu::Device,
         bindings: wgpu::BindGroup,
@@ -30,13 +31,14 @@ impl Batch {
         }
     }
 
+    /// Uploads frame diagram ordinate and outline segments when `view` changes.
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &Arc<FrameForceView>,
     ) {
-        if self.uploaded.as_ptr() == Arc::as_ptr(view) {
+        if self.uploaded.strong_count() > 0 && self.uploaded.as_ptr() == Arc::as_ptr(view) {
             return;
         }
         self.uploaded = Weak::new();
@@ -79,6 +81,7 @@ impl Batch {
         self.uploaded = Arc::downgrade(view);
     }
 
+    /// Draws the frame internal force diagram segments.
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.count > 0 {
             pass.set_pipeline(&self.pipeline);

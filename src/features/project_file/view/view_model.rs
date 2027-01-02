@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use iced::Task;
 
@@ -8,7 +9,8 @@ use crate::models::ProjectSnapshot;
 
 #[derive(Clone)]
 pub(crate) enum Message {
-    Opened(Result<Option<(PathBuf, Arc<ProjectSnapshot>, u64)>, String>),
+    OpenPicked(Option<PathBuf>),
+    Opened(Result<(PathBuf, Arc<ProjectSnapshot>, u64), String>),
     Saved(Result<Option<PathBuf>, String>),
 }
 
@@ -17,6 +19,7 @@ pub(crate) struct ViewModel {
     storage: ProjectStorage,
     current_path: Option<PathBuf>,
     busy: bool,
+    loading: Option<(String, Instant)>,
 }
 
 impl ViewModel {
@@ -25,6 +28,7 @@ impl ViewModel {
             storage,
             current_path: None,
             busy: false,
+            loading: None,
         }
     }
 
@@ -39,6 +43,10 @@ impl ViewModel {
         self.busy
     }
 
+    pub(crate) fn loading(&self) -> Option<(&str, Instant)> {
+        self.loading.as_ref().map(|(name, start)| (name.as_str(), *start))
+    }
+
     pub(crate) fn open(&mut self) -> Task<Message> {
         if self.busy {
             return Task::none();
@@ -47,13 +55,30 @@ impl ViewModel {
         let storage = self.storage;
         let initial = self.current_path.clone();
         Task::perform(
+            async move { (storage.pick_open)(initial.as_deref()) },
+            Message::OpenPicked,
+        )
+    }
+
+    pub(crate) fn load_picked(&mut self, path: Option<PathBuf>) -> Task<Message> {
+        let Some(path) = path else {
+            self.busy = false;
+            self.loading = None;
+            return Task::none();
+        };
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("model.json")
+            .to_owned();
+        self.loading = Some((name, Instant::now()));
+        let storage = self.storage;
+        Task::perform(
             async move {
-                let Some(path) = (storage.pick_open)(initial.as_deref()) else {
-                    return Ok(None);
-                };
                 let snapshot = (storage.read)(&path)?;
-                let fingerprint = crate::core::data::model_fingerprint(&(storage.encode)(&snapshot)?);
-                Ok(Some((path, Arc::new(snapshot), fingerprint)))
+                let fingerprint =
+                    crate::core::data::model_fingerprint(&(storage.encode)(&snapshot)?);
+                Ok((path, Arc::new(snapshot), fingerprint))
             },
             Message::Opened,
         )
@@ -93,11 +118,12 @@ impl ViewModel {
 
     pub(crate) fn finish_open(
         &mut self,
-        result: Result<Option<(PathBuf, Arc<ProjectSnapshot>, u64)>, String>,
-    ) -> Result<Option<(PathBuf, ProjectSnapshot, u64)>, String> {
+        result: Result<(PathBuf, Arc<ProjectSnapshot>, u64), String>,
+    ) -> Result<(PathBuf, ProjectSnapshot, u64), String> {
         self.busy = false;
+        self.loading = None;
         match result {
-            Ok(Some((path, snapshot, fingerprint))) => {
+            Ok((path, snapshot, fingerprint)) => {
                 self.current_path = Some(path.clone());
                 let snapshot = Arc::try_unwrap(snapshot).unwrap_or_else(|arc| ProjectSnapshot {
                     nodes: arc.nodes.clone(),
@@ -111,9 +137,8 @@ impl ViewModel {
                     shell_properties: arc.shell_properties.clone(),
                     loads: arc.loads.clone(),
                 });
-                Ok(Some((path, snapshot, fingerprint)))
+                Ok((path, snapshot, fingerprint))
             }
-            Ok(None) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -129,11 +154,12 @@ impl ViewModel {
         result
     }
 
-    /// Called on the analysis thread. Cancelling Save As cancels the run.
+    /// Prepare the analysis file and signal when a save is needed before prompting or writing.
     pub(crate) fn prepare_run(
         &self,
         snapshot: &ProjectSnapshot,
         locked: bool,
+        on_save_start: impl FnOnce(),
     ) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
         if self.busy {
             return Err("A model file operation is still in progress.".into());
@@ -148,6 +174,7 @@ impl ViewModel {
         if locked {
             return Err("Unlock the model to save changes before running analysis.".into());
         }
+        on_save_start();
         let Some(path) = self.current_path.clone().or_else(|| (self.storage.pick_save)(None)) else {
             return Ok(None);
         };

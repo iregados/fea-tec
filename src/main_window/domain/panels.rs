@@ -9,60 +9,70 @@ pub(crate) enum PanelEdge {
 }
 
 impl Layout {
-    /// Fit a copy so shrinking the window preserves the preferred panel widths.
+    /// Fit both panels to the available width while giving the tree priority.
+    fn panel_widths(&self, window_width: f32) -> (f32, f32) {
+        let tree = fit(
+            self.tree_width,
+            sizes::MIN_TREE_PANEL_WIDTH,
+            sizes::MIN_PROPERTIES_PANEL_WIDTH,
+            window_width,
+        );
+        let properties = fit(
+            self.properties_width,
+            sizes::MIN_PROPERTIES_PANEL_WIDTH,
+            if self.tree_open { tree } else { 0.0 },
+            window_width,
+        );
+        (tree, properties)
+    }
+
+    /// Combine live window dimensions, fitted panels and modal visibility for rendering.
     pub(in crate::main_window) fn view_state(
         &self,
         (width, height): (f32, f32),
         modal_open: bool,
     ) -> WindowState {
-        let properties_width = clamp_properties_width(
-            self.state.properties_width,
-            self.state.tree_width,
-            self.state.tree_open,
-            width,
-        );
+        let (tree_width, properties_width) = self.panel_widths(width);
         WindowState {
             height,
-            tree_open: self.state.tree_open,
-            tree_width: clamp_tree_width(self.state.tree_width, properties_width, width),
+            tree_open: self.tree_open,
+            tree_width,
             properties_width,
             modal_open,
         }
     }
 
+    /// Update the dragged panel’s preferred width using the opposite panel’s visible width.
     pub(in crate::main_window) fn resize_panel(
         &mut self,
         edge: PanelEdge,
-        width: f32,
+        cursor_x: f32,
         window_width: f32,
     ) {
-        let state = &mut self.state;
+        let (tree, properties) = self.panel_widths(window_width);
         match edge {
             PanelEdge::Tree => {
-                state.tree_width = clamp_tree_width(width, state.properties_width, window_width);
+                self.tree_width = fit(
+                    cursor_x - sizes::ACTION_TOOLBAR_WIDTH,
+                    sizes::MIN_TREE_PANEL_WIDTH,
+                    properties,
+                    window_width,
+                );
             }
             PanelEdge::Properties => {
-                state.properties_width =
-                    clamp_properties_width(width, state.tree_width, state.tree_open, window_width);
+                self.properties_width = fit(
+                    window_width - cursor_x,
+                    sizes::MIN_PROPERTIES_PANEL_WIDTH,
+                    if self.tree_open { tree } else { 0.0 },
+                    window_width,
+                );
             }
         }
     }
 }
 
-fn clamp_tree_width(width: f32, properties_width: f32, window_width: f32) -> f32 {
-    let max = (window_width - properties_width - sizes::MIN_WORKSPACE_WIDTH)
-        .max(sizes::MIN_TREE_PANEL_WIDTH);
-    width.clamp(sizes::MIN_TREE_PANEL_WIDTH, max)
-}
-
-fn clamp_properties_width(
-    width: f32,
-    tree_width: f32,
-    tree_open: bool,
-    window_width: f32,
-) -> f32 {
-    let tree = if tree_open { tree_width } else { 0.0 };
-    let max = (window_width - tree - sizes::MIN_WORKSPACE_WIDTH)
-        .max(sizes::MIN_PROPERTIES_PANEL_WIDTH);
-    width.clamp(sizes::MIN_PROPERTIES_PANEL_WIDTH, max)
+/// Clamp a panel width while reserving space for the workspace and opposite panel.
+fn fit(width: f32, minimum: f32, opposite: f32, window_width: f32) -> f32 {
+    let maximum = window_width - sizes::MIN_WORKSPACE_WIDTH - opposite;
+    width.clamp(minimum, maximum.max(minimum))
 }

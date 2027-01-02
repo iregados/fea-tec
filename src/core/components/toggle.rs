@@ -3,11 +3,11 @@ use iced::{Alignment, Element, Padding, border};
 
 use crate::core::theme::{colors, sizes, typography};
 
-pub(crate) fn toggle<'a, Message: 'a>(
+pub(crate) fn toggle<'a, M: 'a>(
     label: impl Into<String>,
     checked: bool,
-    on_toggle: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
     checkbox(checked)
         .size(sizes::CHECKBOX)
         .spacing(sizes::CHECKBOX_SPACING)
@@ -18,7 +18,7 @@ pub(crate) fn toggle<'a, Message: 'a>(
 }
 
 pub(crate) fn tri_toggle<'a, M: Clone + 'a>(
-    label: &'a str,
+    label: impl Into<String>,
     state: Option<bool>,
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
@@ -46,7 +46,7 @@ pub(crate) fn tri_toggle<'a, M: Clone + 'a>(
         });
 
     button(
-        row![indicator, text(label).size(typography::NORMAL)]
+        row![indicator, text(label.into()).size(typography::NORMAL)]
             .spacing(sizes::CHECKBOX_SPACING)
             .align_y(Alignment::Center),
     )

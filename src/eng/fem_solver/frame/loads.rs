@@ -1,22 +1,27 @@
 use faer::Mat;
-use crate::eng::frame::frame_line_load;
+use super::frame_line_load;
 use crate::eng::fem_solver::{Error, Problem};
-use crate::models::FrameId;
+use crate::models::{FrameId, geometry::Axes};
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::eng::fem_solver) fn distributed(
     rhs: &mut Mat<f64>,
     problem: &Problem<'_>,
     frame: FrameId,
+    nodes: [usize; 2],
     length: f64,
     weight_kn_m: f64,
+    frame_axes: Axes,
+    node_axes: [Axes; 2],
 ) -> Result<(), Error> {
-    let element = problem.model.frames.get(frame).ok_or(Error::InvalidFrame(frame))?;
-    let [a, b] = element.nodes;
-    let a_idx = problem.model.nodes.dense_index(a).ok_or(Error::InvalidNode(a))?;
-    let b_idx = problem.model.nodes.dense_index(b).ok_or(Error::InvalidNode(b))?;
-    let [axis1, _, _] = element.local_axes;
+    let [a_idx, b_idx] = nodes;
+    let [axis1, _, _] = frame_axes;
+    let [axes_a, axes_b] = node_axes;
     for (c, case) in problem.cases.iter().enumerate() {
-        let q = frame_line_load(case, frame, element.local_axes, weight_kn_m);
+        let q = frame_line_load(case, frame, frame_axes, weight_kn_m);
+        if q == [0.0; 3] {
+            continue;
+        }
         // Uniform line load in global coordinates. End moments are ±(axis1 × q)L²/12,
         // projected into each end node's local axes.
         let mut f_g = [0.0; 3];
@@ -27,8 +32,6 @@ pub(in crate::eng::fem_solver) fn distributed(
             f_g[i] = q[i] * length / 2.0;
             m_g[i] = (axis1[j] * q[k] - axis1[k] * q[j]) * length * length / 12.0;
         }
-        let axes_a = problem.model.nodes.get(a).ok_or(Error::InvalidNode(a))?.local_axes;
-        let axes_b = problem.model.nodes.get(b).ok_or(Error::InvalidNode(b))?.local_axes;
         for i in 0..3 {
             let fa = axes_a[i][0] * f_g[0] + axes_a[i][1] * f_g[1] + axes_a[i][2] * f_g[2];
             let fb = axes_b[i][0] * f_g[0] + axes_b[i][1] * f_g[1] + axes_b[i][2] * f_g[2];

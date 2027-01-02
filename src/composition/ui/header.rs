@@ -2,18 +2,22 @@ use iced::Element;
 
 use crate::app::{App, Signal};
 use crate::main_window;
-use crate::features::{app_bar, model_locker, top_system_bar};
+use crate::features::{app_bar, top_system_bar};
 use crate::app::state::SettingsState;
 
-pub(super) fn view(app: &App, settings: SettingsState, post: Option<(bool, bool)>) -> Element<'_, Signal> {
+pub(super) fn view(
+    app: &App,
+    settings: SettingsState,
+    locked: bool,
+    post: Option<(bool, bool)>,
+) -> Element<'_, Signal> {
     let dark = settings.dark;
-    let (can_undo, can_redo) = if app.locker.locked() {
+    let busy = app.files_busy();
+    let (can_undo, can_redo) = if locked || busy {
         (false, false)
     } else {
         app.history_availability()
     };
-    let locker = model_locker::view(dark, &app.locker, app.project_file.is_busy())
-        .map(Signal::Locker);
     let running = app.run_form.started().is_some();
     main_window::header(
         top_system_bar::view().map(move |action| {
@@ -32,9 +36,9 @@ pub(super) fn view(app: &App, settings: SettingsState, post: Option<(bool, bool)
         app_bar::view(
             dark,
             &app.bar,
-            !app.project_file.is_busy(),
+            !busy,
             (can_undo, can_redo),
-            (locker, post),
+            (locked, post),
             Signal::AppBar,
         ),
     )

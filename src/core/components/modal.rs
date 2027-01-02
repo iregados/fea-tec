@@ -1,28 +1,22 @@
-use iced::widget::{Space, button, column, container, opaque, row, space, text, tooltip};
+use iced::widget::{Space, column, container, opaque, row, space, text};
 use iced::{Alignment, Element, Fill, border};
 
-use super::tool_divider;
+use super::{close_button, tool_divider};
 use crate::core::theme::{colors, sizes, typography};
 
+/// Build a dialog with a close button and footer actions.
 pub(crate) fn modal<'a, M: Clone + 'a>(
     title: &'a str,
     size: (f32, f32),
     body: impl Into<Element<'a, M>>,
     actions: impl Into<Element<'a, M>>,
-    close: impl Fn() -> M + 'a,
+    on_close: impl Fn() -> M + 'a,
 ) -> Element<'a, M> {
-    let dismiss = button(text("×").size(sizes::WINDOW_GLYPH).center().width(Fill).height(Fill))
-        .width(sizes::BUTTON_HEIGHT)
-        .height(sizes::BUTTON_HEIGHT)
-        .padding(sizes::GLYPH_PADDING)
-        .style(button::text)
-        .on_press_with(close);
-    let dismiss = tooltip(dismiss, text("Close").size(typography::SMALL), tooltip::Position::Bottom)
-        .delay(super::TOOLTIP_DELAY)
-        .style(container::rounded_box);
+    let dismiss = close_button(on_close);
     modal_frame(title, size, body, dismiss, Some(actions.into()))
 }
 
+/// Render the dialog surface and backdrop with custom header controls.
 pub(crate) fn modal_frame<'a, M: 'a>(
     title: &'a str,
     size: (f32, f32),
@@ -49,13 +43,21 @@ pub(crate) fn modal_frame<'a, M: 'a>(
         content = content.push(tool_divider(Fill, sizes::DIVIDER)).push(footer);
     }
     let dialog = container(content)
-    .width(size.0)
-    .height(size.1)
-    .style(|theme| container::Style::default()
-        .background(colors::get(theme).panel)
-        .border(border::rounded(sizes::TOOL_RADIUS).width(sizes::DIVIDER).color(colors::get(theme).line)));
+        .width(size.0)
+        .height(size.1)
+        .style(|theme| {
+            let palette = colors::get(theme);
+            container::Style::default()
+                .background(palette.panel)
+                .border(border::rounded(sizes::TOOL_RADIUS).width(sizes::DIVIDER).color(palette.line))
+        });
 
-    let backdrop = opaque(container(dialog).center(Fill).style(|_| {
+    modal_backdrop(dialog)
+}
+
+/// Dim and block the workspace below the top system bar while centering an overlay surface.
+pub(super) fn modal_backdrop<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    let backdrop = opaque(container(content).center(Fill).style(|_| {
         container::Style::default().background(colors::MODAL_BACKDROP)
     }));
     column![Space::new().height(sizes::SYSTEM_BAR_HEIGHT), backdrop].into()

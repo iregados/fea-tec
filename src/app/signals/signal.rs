@@ -1,9 +1,9 @@
 use iced::theme::Mode;
 
-use crate::app::shortcuts::Shortcut;
+use super::dispatch::Shortcut;
 use crate::app::state::Output;
 use crate::features::output::{deformed_shape, frame_diagram, shell_diagram};
-use crate::features::{action_toolbar::Tool, app_bar, cad_view, frame_section, load, material, model_locker, project_file, properties_panel, run_modal, shell_section, transform, tree_panel, viewport_display};
+use crate::features::{action_toolbar::Tool, app_bar, cad_view, frame_section, load, material, project_file, properties_panel, run_modal, shell_section, transform, tree_panel, viewport_display};
 use crate::main_window;
 use crate::models::output::{
     deformed::DeformedView,
@@ -33,9 +33,10 @@ pub(crate) enum Signal {
     ShellSection(shell_section::Message),
     Load(load::Message),
     FrameSection(frame_section::Message),
-    Locker(model_locker::Message),
+    ResultFileChecked(Result<Option<crate::core::domain::model_lock::ResultFile>, String>),
     ProjectFile(project_file::Message),
     RunModal(run_modal::Message),
+    Analysis(crate::app::actions::AnalysisEvent),
     Cad(cad_view::Message),
     DeformedShape(deformed_shape::Message),
     FrameDiagram(frame_diagram::Message),

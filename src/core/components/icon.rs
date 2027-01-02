@@ -47,18 +47,18 @@ pub(crate) enum Icon {
     ChevronUp,
 }
 
-pub(crate) fn app_icon<M: 'static>() -> Element<'static, M> {
+pub(crate) fn app_icon<'a, M: 'a>() -> Element<'a, M> {
     static HANDLE: LazyLock<svg::Handle> = LazyLock::new(|| {
         svg::Handle::from_memory(include_bytes!("../../../assets/fea-tec.svg").as_slice())
     });
     svg(HANDLE.clone()).width(sizes::ICON).height(sizes::ICON).into()
 }
 
-pub(crate) fn icon<M: 'static>(dark: bool, shape: Icon) -> Element<'static, M> {
+pub(crate) fn icon<'a, M: 'a>(dark: bool, shape: Icon) -> Element<'a, M> {
     button_icon(dark, shape, true)
 }
 
-pub(super) fn button_icon<M: 'static>(dark: bool, shape: Icon, enabled: bool) -> Element<'static, M> {
+pub(super) fn button_icon<'a, M: 'a>(dark: bool, shape: Icon, enabled: bool) -> Element<'a, M> {
     // Resolve each SVG template once, including the two-tone geometry icons.
     macro_rules! asset {
         ($file:literal) => {{

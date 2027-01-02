@@ -16,6 +16,138 @@ pub(crate) enum Method {
     Parts,
 }
 
+impl std::fmt::Display for Method {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Distance => "Distance",
+            Self::Percent => "Percent",
+            Self::Parts => "Parts",
+        })
+    }
+}
+
+impl Method {
+    /// Returns the default input string for this division method.
+    pub(crate) fn default_input(self) -> &'static str {
+        match self {
+            Self::Distance => "",
+            Self::Percent => "50",
+            Self::Parts => "2",
+        }
+    }
+}
+
+/// Summary of the selected frames for division UI and preview.
+#[derive(Clone, Debug)]
+pub(crate) enum DivideSelection {
+    Empty,
+    Single {
+        frame_label: String,
+        start_label: String,
+        end_label: String,
+        length: f64,
+    },
+    Multiple {
+        count: usize,
+        min_length: f64,
+        max_length: f64,
+    },
+}
+
+/// Summarizes the selected frames' labels and lengths.
+pub(crate) fn summarize_selection(
+    nodes: &EntityStore<NodeId, Node>,
+    frames: &EntityStore<FrameId, Frame>,
+    selected: &[FrameId],
+) -> DivideSelection {
+    match selected {
+        [] => DivideSelection::Empty,
+        [id] => frames
+            .get(*id)
+            .and_then(|frame| {
+                let a = nodes.get(frame.nodes[0])?;
+                let b = nodes.get(frame.nodes[1])?;
+                Some(DivideSelection::Single {
+                    frame_label: frame.label.clone(),
+                    start_label: a.label.clone(),
+                    end_label: b.label.clone(),
+                    length: length(a.position, b.position),
+                })
+            })
+            .unwrap_or(DivideSelection::Empty),
+        ids => {
+            let (mut min_length, mut max_length) = (f64::INFINITY, 0.0_f64);
+            for &id in ids {
+                if let Some(frame) = frames.get(id)
+                    && let (Some(a), Some(b)) =
+                        (nodes.get(frame.nodes[0]), nodes.get(frame.nodes[1]))
+                {
+                    let len = length(a.position, b.position);
+                    min_length = min_length.min(len);
+                    max_length = max_length.max(len);
+                }
+            }
+            if !min_length.is_finite() {
+                DivideSelection::Empty
+            } else {
+                DivideSelection::Multiple {
+                    count: ids.len(),
+                    min_length,
+                    max_length,
+                }
+            }
+        }
+    }
+}
+
+/// Formats a preview summary for the current division input and selection.
+pub(crate) fn preview_division(
+    method: Method,
+    input: &str,
+    selection: &DivideSelection,
+) -> Option<String> {
+    let division = crate::core::domain::form_validate::transform::parse_division(method, input).ok()?;
+    match selection {
+        DivideSelection::Empty => None,
+        DivideSelection::Single {
+            length,
+            start_label,
+            ..
+        } => match division {
+            Division::Parts(n) => Some(format!(
+                "{n} segments of {:.3} m ({} new {})",
+                length / f64::from(n),
+                n - 1,
+                if n == 2 { "node" } else { "nodes" },
+            )),
+            Division::Fraction(t) => {
+                divide::validate_fraction(t).ok()?;
+                let d = length * t;
+                Some(format!("{d:.3} m + {:.3} m from {start_label}", length - d))
+            }
+            Division::Distance(d) => {
+                divide::validate_fraction(d / length).ok()?;
+                Some(format!("{d:.3} m + {:.3} m from {start_label}", length - d))
+            }
+        },
+        DivideSelection::Multiple { min_length, .. } => match division {
+            Division::Parts(n) => Some(format!(
+                "{n} segments per frame ({} new {} each)",
+                n - 1,
+                if n == 2 { "node" } else { "nodes" },
+            )),
+            Division::Fraction(t) => {
+                divide::validate_fraction(t).ok()?;
+                Some(format!("Splits at {:.1}% from each frame start", t * 100.0))
+            }
+            Division::Distance(d) => {
+                divide::validate_fraction(d / min_length).ok()?;
+                Some(format!("Splits at {d:.3} m from each frame start"))
+            }
+        },
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Division {
     Distance(f64),

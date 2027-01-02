@@ -1,8 +1,8 @@
-use crate::core::domain::geometry::shell::corner_ids;
 use iced::wgpu;
 
 use super::instance_buffer;
-use crate::models::geometry::{Frame, Node, Shell};
+use crate::app::state::{EntityStore, Frame, FrameId, Node, NodeId, Shell, ShellId};
+use crate::core::domain::geometry::{corner_average, frame_midpoint};
 
 // Origin (vec3f), local 1 (vec3f), local 2 (vec3f). Axis 3 is cross(1, 2) in the shader.
 const STRIDE: u64 = size_of::<[f32; 9]>() as u64;
@@ -117,17 +117,16 @@ impl LocalAxesBatch {
         });
     }
 
+    /// Prepares local-axis triads for all frames.
     pub(super) fn prepare_frames(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
-        frames: &crate::models::utils::EntityStore<crate::models::geometry::FrameId, Frame>,
+        nodes: &EntityStore<NodeId, Node>,
+        frames: &EntityStore<FrameId, Frame>,
     ) {
         self.frames.prepare(device, queue, (nodes.revision(), frames.revision()), frames, |frame| {
-            let a = nodes.get(frame.nodes[0]).map_or([0.0; 3], |n| n.position);
-            let b = nodes.get(frame.nodes[1]).map_or([0.0; 3], |n| n.position);
-            let mid: [f32; 3] = std::array::from_fn(|i| ((a[i] + b[i]) * 0.5) as f32);
+            let mid = frame_midpoint(frame, nodes).unwrap_or([0.0; 3]).map(|v| v as f32);
             (
                 mid,
                 frame.local_axes[0].map(|v| v as f32),
@@ -136,21 +135,16 @@ impl LocalAxesBatch {
         });
     }
 
+    /// Prepares local-axis triads for all shells.
     pub(super) fn prepare_shells(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
-        shells: &crate::models::utils::EntityStore<crate::models::geometry::ShellId, Shell>,
+        nodes: &EntityStore<NodeId, Node>,
+        shells: &EntityStore<ShellId, Shell>,
     ) {
         self.shells.prepare(device, queue, (nodes.revision(), shells.revision()), shells, |shell| {
-            let ids = corner_ids(&shell.nodes);
-            let center = std::array::from_fn(|i| {
-                (ids.iter()
-                    .filter_map(|&j| nodes.get(j).map(|n| n.position[i]))
-                    .sum::<f64>()
-                    / ids.len() as f64) as f32
-            });
+            let center = corner_average(shell, nodes).map(|v| v as f32);
             (center, shell.local_axes[0].map(|v| v as f32), shell.local_axes[1].map(|v| v as f32))
         });
     }

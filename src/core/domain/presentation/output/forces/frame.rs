@@ -1,4 +1,4 @@
-use crate::eng::post_processor::{self, SolvedCase};
+use crate::eng::fem_solver::api::{self, SolvedCase};
 use crate::models::output::forces::frame_force::{FrameDiagram, FrameForceComponent, FrameForceView};
 
 /// Names the selected frame force or moment component.
@@ -44,7 +44,7 @@ pub(crate) fn build_view(
     if !result.has_frames() {
         return Err("There are no frames to display.".to_owned());
     }
-    let frames = post_processor::frame_diagrams(&result, component)
+    let frames = api::frame_diagrams(&result, component)
         .map_err(|_| format!("Could not construct the {component} diagram."))?;
     let scale = display_scale(&frames, ratio);
     let name = result.name();

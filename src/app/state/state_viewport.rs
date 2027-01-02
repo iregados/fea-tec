@@ -6,7 +6,7 @@ use crate::models::load::LoadCaseId;
 use crate::models::output::deformed::DeformedView;
 use crate::models::output::forces::frame_force::FrameForceView;
 use crate::models::output::forces::shell_force::ShellForceView;
-use crate::models::viewport::{ViewportCaption, ViewportCursor, Visibility};
+use crate::models::viewport::{ViewportCursor, Visibility};
 
 /// Live CAD viewport inputs and display values for the current view.
 #[derive(Debug, Clone)]
@@ -15,7 +15,6 @@ pub(crate) struct ViewportState {
     pub(crate) selection_box: Option<SelectionBox>,
     pub(crate) visibility: Visibility,
     pub(crate) displayed_case: Option<LoadCaseId>,
-    pub(crate) caption: Option<Arc<ViewportCaption>>,
     pub(crate) node_hover_only: bool,
     pub(crate) preview: Option<[f64; 3]>,
     pub(crate) deformed: Option<Arc<DeformedView>>,
@@ -31,12 +30,11 @@ impl App {
             cursor: self.cad.cursor(),
             selection_box: self
                 .selection
-                .selection_start()
+                .start
                 .zip(self.cad.cursor())
                 .map(|(start, cursor)| SelectionBox { start, end: cursor.screen }),
             visibility: self.display.visibility(overlay.loads()),
             displayed_case: self.display.displayed_case(),
-            caption: None,
             node_hover_only: false,
             preview: None,
             deformed: overlay.deformed().map(|o| o.view.clone()),

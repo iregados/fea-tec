@@ -1,12 +1,13 @@
 use iced::wgpu::{self, util::DeviceExt};
 
 use super::{INSTANCE_STRIDE, Viewport, instance_buffer};
-use crate::models::geometry::{Node, Shell, ShellNodes};
+use crate::app::state::{EntityStore, Node, NodeId, Shell, ShellNodes};
+use crate::core::domain::geometry::shell_extrusion_offset;
 
 pub(super) const VERTICES: u32 = 36;
 type Instance = [u32; 9];
 
-pub(super) struct Instances {
+pub(super) struct ShellExtrusionInstances {
     pub(super) template: wgpu::Buffer,
     pub(super) buffer: wgpu::Buffer,
     pub(super) count: u32,
@@ -14,10 +15,11 @@ pub(super) struct Instances {
     cached: Vec<Instance>,
 }
 
-impl Instances {
+impl ShellExtrusionInstances {
+    /// Creates a new extruded shell instance buffer and unit template.
     pub(super) fn new(device: &wgpu::Device) -> Self {
         Self {
-            template: template(device),
+            template: create_shell_extrusion_template(device),
             buffer: instance_buffer(device, 256 * INSTANCE_STRIDE),
             count: 0,
             revision: None,
@@ -25,14 +27,15 @@ impl Instances {
         }
     }
 
+    /// Uploads changed extruded shell instances when the model revision changes.
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &Viewport,
-        nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+        nodes: &EntityStore<NodeId, Node>,
     ) {
-        if self.revision == Some(view.model_revision) {
+        if self.revision == Some(view.state.revision) {
             return;
         }
         let shells = &view.state.geometry.shells;
@@ -47,7 +50,7 @@ impl Instances {
                 .and_then(|p| p.section)
                 .and_then(|id| shell_sections.get(id))
                 .map(|s| s.thickness);
-            instance(shell, thickness_m, nodes)
+            build_shell_extrusion(shell, thickness_m, nodes)
         }) {
             if self.cached.get(count) != Some(&data) {
                 first = first.min(count);
@@ -80,39 +83,22 @@ impl Instances {
             }
         }
         self.count = count as u32;
-        self.revision = Some(view.model_revision);
+        self.revision = Some(view.state.revision);
     }
 }
 
-fn instance(
+/// Builds one extruded shell GPU instance from corner node indices and half-thickness offset.
+fn build_shell_extrusion(
     shell: &Shell,
     thickness_m: Option<f64>,
-    nodes: &crate::models::utils::EntityStore<crate::models::geometry::NodeId, Node>,
+    nodes: &EntityStore<NodeId, Node>,
 ) -> Option<Instance> {
-    let half = thickness_m? * 0.5;
+    let offset = shell_extrusion_offset(shell, thickness_m?, nodes)?;
     // Repeating C collapses the second cap triangle and the C-D side.
     let ids = match shell.nodes {
         ShellNodes::Triangle([a, b, c]) => [a, b, c, c],
         ShellNodes::Quad(ids) => ids,
     };
-    let [a, b, c, d] = [
-        nodes.get(ids[0])?.position,
-        nodes.get(ids[1])?.position,
-        nodes.get(ids[2])?.position,
-        nodes.get(ids[3])?.position,
-    ];
-    // The diagonal cross product gives the oriented area normal at the centre.
-    let [ux, uy, uz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let [vx, vy, vz] = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
-    let normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    let length = normal.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if !length.is_finite() || length == 0.0 {
-        return None;
-    }
-    let offset = normal.map(|v| (v / length * half) as f32);
-    if !offset.iter().all(|v| v.is_finite()) || offset == [0.0; 3] {
-        return None;
-    }
     let [a, b, c, d] = [
         nodes.dense_index(ids[0])? as u32,
         nodes.dense_index(ids[1])? as u32,
@@ -123,7 +109,8 @@ fn instance(
     Some([a, b, c, d, 0, 0, x, y, z])
 }
 
-fn template(device: &wgpu::Device) -> wgpu::Buffer {
+/// Creates the unit vertex template for extruded shell faces and perimeter sides.
+fn create_shell_extrusion_template(device: &wgpu::Device) -> wgpu::Buffer {
     // Frame templates use x=0 or 1. Shell vertices carry a corner and offset
     // sign, followed by the cap normal sign or the directed side edge.
     let mut bytes = Vec::with_capacity(VERTICES as usize * size_of::<[f32; 6]>());

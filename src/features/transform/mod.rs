@@ -1,8 +1,5 @@
-mod copy;
-mod divide;
+mod data;
 mod domain;
-mod r#move;
-mod shared;
 mod view;
 
-pub(crate) use view::{Message, ViewModel, copy_view, divide_view, move_view};
+pub(crate) use view::{Message, ViewModel, copy_panel, divide_panel, move_panel};

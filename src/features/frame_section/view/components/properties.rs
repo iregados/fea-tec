@@ -4,7 +4,8 @@ use iced::{Alignment, Element, Fill, border};
 use super::super::super::domain::Draft;
 use crate::core::theme::{colors, sizes, typography};
 
-pub(super) fn properties_block<'a>(draft: &Draft) -> Element<'a, ()> {
+/// Display the current mesh status and section properties.
+pub(super) fn section_properties<'a>(draft: &Draft) -> Element<'a, ()> {
     let status = if draft.is_loading() {
         text("Loading…").size(typography::SMALL).style(colors::muted)
     } else if draft.eval_error().is_some() {
@@ -26,13 +27,13 @@ pub(super) fn properties_block<'a>(draft: &Draft) -> Element<'a, ()> {
 
     let props = draft.properties();
     let rows = column![
-        prop_row("Area", "A", "", props.map(|p| p.area), "m²"),
-        prop_row("Shear area", "A", "s2", props.map(|p| p.shear_area_2), "m²"),
-        prop_row("Shear area", "A", "s3", props.map(|p| p.shear_area_3), "m²"),
-        prop_row("Inertia", "I", "22", props.map(|p| p.i22), "m⁴"),
-        prop_row("Inertia", "I", "33", props.map(|p| p.i33), "m⁴"),
-        prop_row("Product", "I", "23", props.map(|p| p.i23), "m⁴"),
-        prop_row("Torsion", "J", "", props.map(|p| p.torsion_constant), "m⁴"),
+        property_row("Area", "A", "", props.map(|p| p.area), "m²"),
+        property_row("Shear area", "A", "s2", props.map(|p| p.shear_area_2), "m²"),
+        property_row("Shear area", "A", "s3", props.map(|p| p.shear_area_3), "m²"),
+        property_row("Inertia", "I", "22", props.map(|p| p.i22), "m⁴"),
+        property_row("Inertia", "I", "33", props.map(|p| p.i33), "m⁴"),
+        property_row("Product", "I", "23", props.map(|p| p.i23), "m⁴"),
+        property_row("Torsion", "J", "", props.map(|p| p.torsion_constant), "m⁴"),
     ]
     .spacing(sizes::NAV_GAP);
 
@@ -51,7 +52,8 @@ pub(super) fn properties_block<'a>(draft: &Draft) -> Element<'a, ()> {
     column![header, body].spacing(sizes::NAV_GAP).into()
 }
 
-fn prop_row<'a>(
+/// Pair a property symbol with its value and units.
+fn property_row<'a>(
     label: &str,
     symbol: &str,
     subscript: &'a str,
@@ -69,7 +71,7 @@ fn prop_row<'a>(
         ]
     };
     let readout = match value {
-        Some(value) => text(format!("{} {unit}", format_sig(value, 6))).size(typography::SMALL),
+        Some(value) => text(format!("{} {unit}", format_significant_digits(value, 6))).size(typography::SMALL),
         None => text(format!("— {unit}"))
             .size(typography::SMALL)
             .style(colors::muted),
@@ -82,12 +84,13 @@ fn prop_row<'a>(
     .into()
 }
 
-fn format_sig(value: f64, sig_figs: usize) -> String {
+/// Use scientific notation for small or large nonzero values.
+fn format_significant_digits(value: f64, sig_figs: usize) -> String {
     if !value.is_finite() {
         return "—".to_owned();
     }
     let abs = value.abs();
-    if abs < 1e-12 {
+    if abs == 0.0 {
         return "0".to_owned();
     }
     if (1e-3..1e5).contains(&abs) {

@@ -16,10 +16,11 @@ pub(super) fn view(
     let preview = state.viewport.preview;
     let selection = &state.selection;
     let tool_form = match app.tools.selection() {
-        Some(Tool::Move) => Some(transform::move_view(&app.transform, selection, preview)),
-        Some(Tool::Copy) => Some(transform::copy_view(&app.transform, selection, preview)),
-        Some(Tool::Divide) => Some(transform::divide_view(
-            &app.transform, &state.geometry, &selection.frames,
+        Some(Tool::Move) => Some(transform::move_panel(&app.transform, selection, preview)),
+        Some(Tool::Copy) => Some(transform::copy_panel(&app.transform, selection, preview)),
+        Some(Tool::Divide) => Some(transform::divide_panel(
+            &app.transform,
+            &state.divide_selection(),
         )),
         Some(Tool::Node | Tool::Frame | Tool::Shell) | None => None,
     }

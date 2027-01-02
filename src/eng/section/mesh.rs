@@ -1,13 +1,12 @@
-use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
-use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
+use spade::handles::FixedVertexHandle;
 use spade::{AngleLimit, ConstrainedDelaunayTriangulation, Point2, RefinementParameters, Triangulation};
 
 use crate::core::util::is_positive;
 
 // Near-zero area makes centroid, radius of gyration, and FEM Jacobian division unstable.
-pub(crate) const AREA_EPS: f64 = 1e-12;
+pub(super) const AREA_EPS: f64 = 1e-12;
 
 /// Closed 2D polygon in consistent length units `L`.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,12 +45,12 @@ impl fmt::Display for SectionError {
 
 impl std::error::Error for SectionError {}
 
-pub(crate) fn triangle_area(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
+pub(super) fn triangle_area(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
     0.5 * ((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1])).abs()
 }
 
 /// Generates a refined Constrained Delaunay mesh for a 2D polygon with optional holes.
-pub(crate) fn generate(
+pub(super) fn generate(
     polygon: &Polygon,
     max_element_area: Option<f64>,
 ) -> Result<SectionMesh, SectionError> {
@@ -96,17 +95,15 @@ pub(crate) fn generate(
     let mut cdt = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let outer_ring = subdivide_ring(&polygon.outer, target_edge)?;
     insert_ring(&mut cdt, &outer_ring)?;
-    let mut hole_rings = Vec::with_capacity(polygon.holes.len());
     for hole in &polygon.holes {
         let hole_ring = subdivide_ring(hole, target_edge)?;
         insert_ring(&mut cdt, &hole_ring)?;
-        hole_rings.push(hole_ring);
     }
 
     seed_interior_lattice(
         &mut cdt,
-        &outer_ring,
-        &hole_rings,
+        &polygon.outer,
+        &polygon.holes,
         [min_2, max_2, min_3, max_3],
         target_edge,
     )?;
@@ -117,20 +114,22 @@ pub(crate) fn generate(
         .with_max_allowed_area(target_max_area);
     cdt.refine(params);
 
-    let inside_faces = classify_interior_faces(&cdt);
-    let mut vertex_map: HashMap<FixedVertexHandle, usize> = HashMap::new();
-    let mut vertices = Vec::new();
-    let mut triangles = Vec::new();
+    let mut vertex_map = vec![usize::MAX; cdt.num_vertices()];
+    let mut vertices = Vec::with_capacity(cdt.num_vertices());
+    let mut triangles = Vec::with_capacity(cdt.num_inner_faces());
 
-    for (face_id, inside) in inside_faces {
-        if !inside {
+    for face in cdt.inner_faces() {
+        let [v0, v1, v2] = face.vertices();
+        let p0 = v0.position();
+        let p1 = v1.position();
+        let p2 = v2.position();
+        let centroid = [(p0.x + p1.x + p2.x) / 3.0, (p0.y + p1.y + p2.y) / 3.0];
+        if !is_inside_section(centroid, &polygon.outer, &polygon.holes) {
             continue;
         }
-        let face = cdt.face(face_id);
-        let [v0, v1, v2] = face.vertices();
-        let i0 = map_vertex(v0.fix(), v0.position(), &mut vertex_map, &mut vertices);
-        let i1 = map_vertex(v1.fix(), v1.position(), &mut vertex_map, &mut vertices);
-        let i2 = map_vertex(v2.fix(), v2.position(), &mut vertex_map, &mut vertices);
+        let i0 = map_vertex(v0.fix(), p0, &mut vertex_map, &mut vertices);
+        let i1 = map_vertex(v1.fix(), p1, &mut vertex_map, &mut vertices);
+        let i2 = map_vertex(v2.fix(), p2, &mut vertex_map, &mut vertices);
         triangles.push([i0, i1, i2]);
     }
 
@@ -175,11 +174,23 @@ fn insert_ring(
     cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>,
     ring: &[[f64; 2]],
 ) -> Result<(), SectionError> {
-    for i in 0..ring.len() {
-        let a = ring[i];
-        let b = ring[(i + 1) % ring.len()];
-        cdt.add_constraint_edge(Point2::new(a[0], a[1]), Point2::new(b[0], b[1]))
+    let mut handles = Vec::with_capacity(ring.len());
+    for &[x, y] in ring {
+        let handle = cdt
+            .insert(Point2::new(x, y))
             .map_err(|_| SectionError::InvalidGeometry)?;
+        handles.push(handle);
+    }
+    for i in 0..handles.len() {
+        let a = handles[i];
+        let b = handles[(i + 1) % handles.len()];
+        if a == b {
+            continue;
+        }
+        if !cdt.can_add_constraint(a, b) {
+            return Err(SectionError::InvalidGeometry);
+        }
+        cdt.add_constraint(a, b);
     }
     Ok(())
 }
@@ -207,7 +218,7 @@ fn seed_interior_lattice(
         for i in -n2..=n2 {
             let coord2 = c2 + i as f64 * d2 + offset2;
             let pt = [coord2, coord3];
-            if !point_in_ring(pt, outer) || holes.iter().any(|hole| point_in_ring(pt, hole)) {
+            if !is_inside_section(pt, outer, holes) {
                 continue;
             }
             if min_dist_sq_to_ring(pt, outer) < min_dist_sq
@@ -220,6 +231,10 @@ fn seed_interior_lattice(
         }
     }
     Ok(())
+}
+
+fn is_inside_section(pt: [f64; 2], outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) -> bool {
+    point_in_ring(pt, outer) && !holes.iter().any(|hole| point_in_ring(pt, hole))
 }
 
 fn point_in_ring(pt: [f64; 2], ring: &[[f64; 2]]) -> bool {
@@ -259,46 +274,16 @@ fn min_dist_sq_to_ring(pt: [f64; 2], ring: &[[f64; 2]]) -> f64 {
     min_sq
 }
 
-fn classify_interior_faces(
-    cdt: &ConstrainedDelaunayTriangulation<Point2<f64>>,
-) -> HashMap<FixedFaceHandle<InnerTag>, bool> {
-    let mut visited = HashMap::new();
-    let mut queue = VecDeque::new();
-
-    for edge in cdt.convex_hull() {
-        if let Some(inner) = edge.face().as_inner().or_else(|| edge.rev().face().as_inner()) {
-            let face_id = inner.fix();
-            let inside = edge.is_constraint_edge();
-            if visited.insert(face_id, inside).is_none() {
-                queue.push_back((face_id, inside));
-            }
-        }
-    }
-
-    while let Some((face_id, inside)) = queue.pop_front() {
-        for edge in cdt.face(face_id).adjacent_edges() {
-            if let Some(neighbor) = edge.rev().face().as_inner() {
-                let neighbor_id = neighbor.fix();
-                let next_inside = inside ^ edge.is_constraint_edge();
-                if visited.insert(neighbor_id, next_inside).is_none() {
-                    queue.push_back((neighbor_id, next_inside));
-                }
-            }
-        }
-    }
-
-    visited
-}
-
 fn map_vertex(
     handle: FixedVertexHandle,
     pos: Point2<f64>,
-    vertex_map: &mut HashMap<FixedVertexHandle, usize>,
+    vertex_map: &mut [usize],
     vertices: &mut Vec<[f64; 2]>,
 ) -> usize {
-    *vertex_map.entry(handle).or_insert_with(|| {
-        let idx = vertices.len();
+    let slot = &mut vertex_map[handle.index()];
+    if *slot == usize::MAX {
+        *slot = vertices.len();
         vertices.push([pos.x, pos.y]);
-        idx
-    })
+    }
+    *slot
 }

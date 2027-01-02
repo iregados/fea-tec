@@ -7,6 +7,7 @@ use iced::{Alignment, Color, Element, Fill, border};
 use crate::core::theme::{colors, sizes, typography};
 use crate::eng::section::{Polygon, SectionMesh};
 
+/// Display the section drawing and meshing status.
 pub(super) fn frame_section_drawing<'a>(
     handle: Option<svg::Handle>,
     mesh: Option<&SectionMesh>,
@@ -61,7 +62,8 @@ pub(super) fn frame_section_drawing<'a>(
         .into()
 }
 
-pub(super) fn build_svg(
+/// Draw the outline, mesh and centroid in a common coordinate system.
+pub(super) fn section_preview_svg(
     dark: bool,
     polygon: &Polygon,
     mesh: Option<&SectionMesh>,
@@ -71,7 +73,7 @@ pub(super) fn build_svg(
     let size = f64::from(sizes::SECTION_PREVIEW_CANVAS);
     let margin = f64::from(sizes::SECTION_PREVIEW_MARGIN);
 
-    let (min_x, max_x, min_y, max_y) = bounds(polygon, mesh);
+    let (min_x, max_x, min_y, max_y) = drawing_bounds(polygon, mesh);
     let span_x = (max_x - min_x).max(1e-9);
     let span_y = (max_y - min_y).max(1e-9);
     let draw_size = (size - 2.0 * margin).max(1.0);
@@ -91,7 +93,7 @@ pub(super) fn build_svg(
     );
 
     let (ox, oy) = map([0.0, 0.0]);
-    let axis_color = rgba(palette.line);
+    let axis_color = svg_color(palette.line);
     let axis_w = sizes::SECTION_AXIS_STROKE;
     if (0.0..=size).contains(&oy) {
         let _ = writeln!(
@@ -111,7 +113,7 @@ pub(super) fn build_svg(
     for hole in &polygon.holes {
         append_ring(&mut path_data, hole, &map);
     }
-    let fill = rgba(palette.section_fill);
+    let fill = svg_color(palette.section_fill);
     let _ = writeln!(
         out,
         r#"<path d="{path_data}" fill="{fill}" fill-rule="evenodd"/>"#
@@ -130,7 +132,7 @@ pub(super) fn build_svg(
                 }
             }
         }
-        let mesh_color = rgba(palette.section_mesh);
+        let mesh_color = svg_color(palette.section_mesh);
         let mesh_w = sizes::SECTION_MESH_STROKE;
         let _ = writeln!(
             out,
@@ -138,7 +140,7 @@ pub(super) fn build_svg(
         );
     }
 
-    let outline_color = rgba(palette.accent);
+    let outline_color = svg_color(palette.accent);
     let outline_w = sizes::SECTION_OUTLINE_STROKE;
     let _ = writeln!(
         out,
@@ -158,7 +160,8 @@ pub(super) fn build_svg(
     out
 }
 
-fn bounds(polygon: &Polygon, mesh: Option<&SectionMesh>) -> (f64, f64, f64, f64) {
+/// Find the extents of the outline and mesh in model coordinates.
+fn drawing_bounds(polygon: &Polygon, mesh: Option<&SectionMesh>) -> (f64, f64, f64, f64) {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut min_y = f64::INFINITY;
@@ -182,6 +185,7 @@ fn bounds(polygon: &Polygon, mesh: Option<&SectionMesh>) -> (f64, f64, f64, f64)
     (min_x, max_x, min_y, max_y)
 }
 
+/// Append a closed polygon ring to the SVG path.
 fn append_ring(out: &mut String, ring: &[[f64; 2]], map: &impl Fn([f64; 2]) -> (f64, f64)) {
     let Some((&first, rest)) = ring.split_first() else { return };
     let (x0, y0) = map(first);
@@ -193,7 +197,8 @@ fn append_ring(out: &mut String, ring: &[[f64; 2]], map: &impl Fn([f64; 2]) -> (
     out.push('Z');
 }
 
-fn rgba(color: Color) -> String {
+/// Encode a theme color for an SVG attribute.
+fn svg_color(color: Color) -> String {
     let [r, g, b, a] = color.into_rgba8();
     if a == 255 {
         format!("#{r:02x}{g:02x}{b:02x}")

@@ -9,6 +9,7 @@ impl App {
     pub(super) fn dispatch_app_bar(&mut self, message: app_bar::Message) -> Task<Signal> {
         match message {
             app_bar::Message::File(action) => return self.handle_file_action(action).map(Signal::ProjectFile),
+            app_bar::Message::Unlock => return self.unlock_model().map(Signal::ResultFileChecked),
             app_bar::Message::Undo => self.undo(),
             app_bar::Message::Redo => self.redo(),
             app_bar::Message::ToggleMode(mode) => self.bar.toggle(mode),
@@ -30,12 +31,7 @@ impl App {
     /// Apply tree selection changes or open a definition editor.
     pub(super) fn dispatch_tree_panel(&mut self, message: tree_panel::Message) {
         match message {
-            tree_panel::Message::SelectObject(object) => {
-                if self.selection.select_only(object) {
-                    self.properties.selection_changed();
-                    self.transform.selection_changed(true);
-                }
-            }
+            tree_panel::Message::SelectObject(object) => self.select_tree_object(object),
             tree_panel::Message::OpenDefinition(action) => self.open_definition(action),
             other => self.tree.update(other),
         }
@@ -46,7 +42,7 @@ impl App {
         if let viewport_display::Message::ToggleTree = message {
             self.tree.scroll_to(0);
             self.window.toggle_tree();
-        } else if let Some(show) = self.display.update(message) {
+        } else if let Some(show) = self.display.handle_message(message) {
             self.overlay = if show { OverlayState::Loads } else { OverlayState::None };
         }
     }

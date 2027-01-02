@@ -1,9 +1,9 @@
+use crate::app::state::{DeformedShell, DeformedShellCorners};
 use crate::core::domain::output::deformed::shell_deformed;
 use iced::wgpu;
 
 use super::super::{STRIDE, instance_buffer};
 use super::{CURVE_STRIDE, DRAW_INTERVALS, SHELL_PATCH_DIVS};
-use crate::models::output::deformed::{DeformedShell, DeformedShellCorners};
 
 const PATCH_STRIDE: u64 = 12 * size_of::<[f32; 4]>() as u64;
 
@@ -72,16 +72,7 @@ impl ShellBatch {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.shell_count = 0;
-        self.edge_count = 0;
-    }
-
-    pub(super) fn set_counts(&mut self, shells: &[DeformedShell]) {
-        self.shell_count = shells.len() as u32;
-        self.edge_count = shells.iter().map(shell_deformed::edge_count).sum::<usize>() as u32;
-    }
-
+    /// Uploads deformed shell Coons patches and perimeter Bézier curves to the GPU.
     pub(super) fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -90,7 +81,8 @@ impl ShellBatch {
         shells: &[DeformedShell],
         scale: f64,
     ) {
-        self.clear();
+        self.shell_count = 0;
+        self.edge_count = 0;
         let edge_count: usize = shells.iter().map(shell_deformed::edge_count).sum();
         let (Some(patch_size), Some(edge_size)) = (
             wgpu::BufferSize::new(shells.len() as u64 * PATCH_STRIDE),

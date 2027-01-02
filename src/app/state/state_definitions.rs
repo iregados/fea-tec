@@ -21,3 +21,26 @@ pub(crate) struct DefinitionsState {
     pub(crate) frame_sections: FrameSectionState,
     pub(crate) shell_sections: ShellSectionState,
 }
+
+impl DefinitionsState {
+    /// Copy materials in ID order for an independent editing session.
+    pub(in crate::app) fn materials_for_editor(&self) -> Vec<Material> {
+        self.materials.iter_sorted().into_iter()
+            .map(|(_, material)| material.clone())
+            .collect()
+    }
+
+    /// Copy shell sections in ID order for an independent editing session.
+    pub(in crate::app) fn shell_sections_for_editor(&self) -> Vec<ShellSection> {
+        self.shell_sections.iter_sorted().into_iter()
+            .map(|(_, section)| section.clone())
+            .collect()
+    }
+
+    /// Copy sections in ID order for an independent editing session.
+    pub(in crate::app) fn frame_sections_for_editor(&self) -> Vec<FrameSection> {
+        self.frame_sections.iter_sorted().into_iter()
+            .map(|(_, section)| section.clone())
+            .collect()
+    }
+}

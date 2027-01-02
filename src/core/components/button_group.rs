@@ -3,7 +3,7 @@ use std::rc::Rc;
 use iced::widget::{button, container, row, text};
 use iced::{Element, Fill, Padding, border};
 
-use super::panel::tool_divider;
+use super::tool_divider;
 use crate::core::theme::{colors, sizes, typography};
 
 pub(crate) fn button_group<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 'a>(
@@ -11,19 +11,18 @@ pub(crate) fn button_group<'a, T: ToString + Clone + PartialEq + 'a, M: Clone + 
     selected: Option<T>,
     on_select: impl Fn(T) -> M + 'a,
 ) -> Element<'a, M> {
-    let items: Vec<T> = items.into_iter().collect();
-    let len = items.len();
+    let mut items = items.into_iter().peekable();
     let on_select: Rc<dyn Fn(T) -> M + 'a> = Rc::new(on_select);
-    let mut segments = Vec::with_capacity(len.saturating_mul(2));
+    let mut segments = Vec::with_capacity(items.size_hint().0.saturating_mul(2));
 
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
+    while let Some(item) = items.next() {
+        let is_first = segments.is_empty();
+        let is_last = items.peek().is_none();
+        if !is_first {
             segments.push(tool_divider(sizes::DIVIDER, sizes::BUTTON_HEIGHT));
         }
         let active = selected.as_ref() == Some(&item);
         let on_select = Rc::clone(&on_select);
-        let is_first = index == 0;
-        let is_last = index + 1 == len;
 
         let label = text(item.to_string())
             .size(typography::NORMAL)

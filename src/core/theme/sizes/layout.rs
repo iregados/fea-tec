@@ -4,6 +4,7 @@ use super::spacing::SIDEBAR_PADDING;
 pub(crate) const MIXED_LOAD_LABEL_WIDTH: f32 = 2.0 * LOAD_LABEL_WIDTH;
 pub(crate) const DIVIDER: f32 = 1.0;
 pub(crate) const NOTIFICATION_WIDTH: f32 = 340.0;
+pub(crate) const LOADING_OVERLAY_WIDTH: f32 = 300.0;
 pub(crate) const NOTIFICATION_BODY_HEIGHT: f32 = 140.0;
 pub(crate) const PROPERTIES_PANEL_WIDTH: f32 = 240.0;
 pub(crate) const MIN_PROPERTIES_PANEL_WIDTH: f32 = 200.0;

@@ -24,11 +24,13 @@ pub(super) fn recover(
         report(RunStage::Recovering { completed: c, total });
         let mut displacements = vec![[0.0; 6]; loads.nrows() / 6];
         let mut reactions = vec![[0.0; 6]; displacements.len()];
-        for (i, &eq) in equations.free.iter().enumerate() {
-            if let Some(row) = eq {
-                displacements[i / 6][i % 6] = u[(row as usize, c)];
-            } else {
-                reactions[i / 6][i % 6] = -loads[(i, c)];
+        for (node_idx, chunk) in equations.free.as_chunks::<6>().0.iter().enumerate() {
+            for (dof, &eq) in chunk.iter().enumerate() {
+                if let Some(row) = eq {
+                    displacements[node_idx][dof] = u[(row as usize, c)];
+                } else {
+                    reactions[node_idx][dof] = -loads[(6 * node_idx + dof, c)];
+                }
             }
         }
         for &(dof, row, value) in coupling {

@@ -41,8 +41,8 @@ pub(super) const fn lower_idx(i: usize, j: usize) -> usize {
 }
 
 pub(super) fn valid_axes(axes: Axes, normal: [f64; 3]) -> bool {
-    crate::eng::frame::valid_node_axes(axes)
-        && norm(sub(axes[2], normal)) <= crate::eng::frame::AXES_TOL
+    super::super::frame::valid_node_axes(axes)
+        && norm(sub(axes[2], normal)) <= super::super::frame::AXES_TOL
 }
 
 /// Project the assigned first axis onto the tangent plane at this corner or
@@ -169,19 +169,18 @@ pub(super) fn accumulate_lower<const NDOF: usize, const LOWER_LEN: usize>(
 
         b_hat[col] = [e11, e22, g12, g13, g23];
         db_hat[col] = [
-            mat.c_plane * (e11 + mat.nu * e22),
-            mat.c_plane * (mat.nu * e11 + e22),
-            mat.g * g12,
-            mat.c_shear * g13,
-            mat.c_shear * g23,
+            weight_j * mat.c_plane * (e11 + mat.nu * e22),
+            weight_j * mat.c_plane * (mat.nu * e11 + e22),
+            weight_j * mat.g * g12,
+            weight_j * mat.c_shear * g13,
+            weight_j * mat.c_shear * g23,
         ];
     }
 
     for (i, &bi) in b_hat.iter().enumerate() {
         let row_off = i * (i + 1) / 2;
         for (j, &dj) in db_hat.iter().enumerate().take(i + 1) {
-            let s = bi[0] * dj[0] + bi[1] * dj[1] + bi[2] * dj[2] + bi[3] * dj[3] + bi[4] * dj[4];
-            k_lower[row_off + j] += weight_j * s;
+            k_lower[row_off + j] += bi[0] * dj[0] + bi[1] * dj[1] + bi[2] * dj[2] + bi[3] * dj[3] + bi[4] * dj[4];
         }
     }
 }

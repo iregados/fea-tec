@@ -3,8 +3,7 @@ use std::rc::Rc;
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Fill, Padding, border};
 
-use super::scrollable;
-
+use super::{scrollable, style::flat_button_style};
 use crate::core::theme::{colors, sizes, typography};
 
 pub(crate) struct TreeNode<'a, Id, M = ()> {
@@ -20,7 +19,10 @@ pub(crate) struct TreeNode<'a, Id, M = ()> {
     pub children: Vec<TreeNode<'a, Id, M>>,
 }
 
-pub(crate) fn tree_action<'a, M: Clone + 'a>(glyph: &'a str, on_press: impl Fn() -> M + 'a) -> Element<'a, M> {
+pub(crate) fn tree_action<'a, M: Clone + 'a>(
+    glyph: &'a str,
+    on_press: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
     button(
         text(glyph)
             .size(typography::NORMAL)
@@ -31,7 +33,7 @@ pub(crate) fn tree_action<'a, M: Clone + 'a>(glyph: &'a str, on_press: impl Fn()
     .width(sizes::TREE_ROW_HEIGHT)
     .height(sizes::TREE_ROW_HEIGHT)
     .padding(sizes::GLYPH_PADDING)
-    .style(action_style)
+    .style(flat_button_style)
     .on_press_with(on_press)
     .into()
 }
@@ -45,7 +47,7 @@ pub(crate) fn tree<'a, Id: Clone + 'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let on_select: Rc<dyn Fn(&Id) -> M + 'a> = Rc::new(on_select);
     let on_toggle: Rc<dyn Fn(Id) -> M + 'a> = Rc::new(on_toggle);
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(nodes.len());
     push_nodes(nodes, 0, &selected, &on_select, &on_toggle, &mut rows);
     scrollable(column(rows).width(Fill))
         .on_scroll(move |viewport| {
@@ -65,72 +67,48 @@ fn push_nodes<'a, Id: Clone + 'a, M: Clone + 'a>(
     rows: &mut Vec<Element<'a, M>>,
 ) {
     for node in nodes {
-        let is_selected = node.id.as_ref().is_some_and(selected);
-        let mut entry = row![].align_y(Alignment::Center);
-
-        if depth > 0 {
-            entry = entry.push(Space::new().width(depth as f32 * sizes::TREE_INDENT));
-        }
-
-        if let Some(expanded) = node.expanded {
-            let glyph = if expanded { "▾" } else { "▸" };
-            entry = entry.push(
-                text(glyph)
-                    .size(typography::SMALL)
-                    .style(colors::muted)
-                    .width(sizes::TREE_TOGGLE_WIDTH)
-                    .height(sizes::TREE_ROW_HEIGHT)
-                    .center(),
-            );
-        } else {
-            entry = entry.push(
-                Space::new()
-                    .width(sizes::TREE_TOGGLE_WIDTH)
-                    .height(sizes::TREE_ROW_HEIGHT),
-            );
-        }
-
-        let mut title = text(node.label).size(typography::NORMAL).wrapping(text::Wrapping::None);
-        if node.id.is_none() && node.count.is_none() {
-            title = title.size(typography::SMALL).style(colors::muted);
-        }
-        let mut content = row![title].align_y(Alignment::Center).spacing(sizes::TOOL_GAP);
-        if let Some(count) = node.count {
-            content = content.push(text(count).size(typography::CAPTION).style(colors::muted));
-        }
-        let label_content = container(content)
-            .width(Fill)
-            .center_y(sizes::TREE_ROW_HEIGHT)
+        let glyph = match node.expanded {
+            Some(true) => "▾",
+            Some(false) => "▸",
+            None => "",
+        };
+        let indicator = text(glyph)
+            .size(typography::SMALL)
+            .style(colors::muted)
+            .width(sizes::TREE_TOGGLE_WIDTH)
+            .center();
+        let detail = node.id.is_none() && node.count.is_none();
+        let entry = row![indicator, tree_label(node.label, node.count, detail)]
             .padding(Padding {
-                left: sizes::NAV_GAP,
-                right: sizes::NAV_GAP,
+                left: depth as f32 * sizes::TREE_INDENT,
                 ..Padding::ZERO
             })
-            .clip(true);
-
-        let entry = entry.push(label_content).width(Fill);
+            .align_y(Alignment::Center)
+            .width(Fill)
+            .height(sizes::TREE_ROW_HEIGHT);
         let item: Element<'a, M> = if let Some(id) = node.id {
-            let node_select = Rc::clone(on_select);
-            let toggle = node.expanded.map(|_| Rc::clone(on_toggle));
-            button(entry)
+            let control = button(entry)
                 .width(Fill)
                 .height(sizes::TREE_ROW_HEIGHT)
                 .padding(Padding::ZERO)
-                .style(item_style(is_selected))
-                .on_press_with(move || {
-                    if let Some(toggle) = &toggle {
-                        toggle(id.clone())
-                    } else {
-                        node_select(&id)
-                    }
-                })
-                .into()
+                .style(item_style(selected(&id)));
+            if node.expanded.is_some() {
+                let on_toggle = Rc::clone(on_toggle);
+                control.on_press_with(move || on_toggle(id.clone())).into()
+            } else {
+                let on_select = Rc::clone(on_select);
+                control.on_press_with(move || on_select(&id)).into()
+            }
         } else {
             entry.into()
         };
 
         rows.push(if let Some(action) = node.trailing {
-            row![item, action].width(Fill).into()
+            row![item, action]
+                .width(Fill)
+                .height(sizes::TREE_ROW_HEIGHT)
+                .clip(true)
+                .into()
         } else {
             item
         });
@@ -148,24 +126,25 @@ fn push_nodes<'a, Id: Clone + 'a, M: Clone + 'a>(
     }
 }
 
-fn action_style(theme: &iced::Theme, status: button::Status) -> button::Style {
-    let palette = colors::get(theme);
-    let background = match status {
-        button::Status::Pressed => Some(palette.tool_pressed.into()),
-        button::Status::Hovered => Some(palette.tool_hover.into()),
-        _ => None,
-    };
-    let text_color = if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-        palette.text
-    } else {
-        palette.muted
-    };
-    button::Style {
-        background,
-        text_color,
-        border: border::rounded(sizes::TOOL_RADIUS),
-        ..Default::default()
+fn tree_label<'a, M: 'a>(label: String, count: Option<usize>, detail: bool) -> Element<'a, M> {
+    let mut title = text(label).size(typography::NORMAL).wrapping(text::Wrapping::None);
+    if detail {
+        title = title.size(typography::SMALL).style(colors::muted);
     }
+    let mut content = row![title].align_y(Alignment::Center).spacing(sizes::TOOL_GAP);
+    if let Some(count) = count {
+        content = content.push(text(count).size(typography::CAPTION).style(colors::muted));
+    }
+    container(content)
+        .width(Fill)
+        .center_y(sizes::TREE_ROW_HEIGHT)
+        .padding(Padding {
+            left: sizes::NAV_GAP,
+            right: sizes::NAV_GAP,
+            ..Padding::ZERO
+        })
+        .clip(true)
+        .into()
 }
 
 fn item_style(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {

@@ -1,53 +1,22 @@
-use iced::widget::{column, row, space, text};
-use iced::{Alignment, Element, Fill};
+use iced::Element;
 
 use super::super::{Message, ViewModel};
-use crate::core::components::{list, list_item, modal, text_button};
-use crate::core::theme::{colors, sizes, typography};
-use crate::models::{load::{LoadCase, LoadCaseId}, utils::EntityStore};
+use crate::app::state::LoadsState;
+use crate::core::theme::sizes;
+use crate::features::output::result_dialog::{ResultModal, result_modal};
 
-pub(crate) fn view<'a>(
-    model: &'a ViewModel,
-    cases: &EntityStore<LoadCaseId, LoadCase>,
-) -> Option<Element<'a, Message>> {
-    let state = model.state();
-    let session = state.session.as_ref()?;
-    let items = cases.iter_sorted().into_iter().map(|(id, case)| {
-        list_item(
-            case.name.clone(),
-            session.selected == Some(id),
-            move || Message::SelectCase(id),
-            None,
-        )
-    });
-    let heading = row![
-        text("Load cases").size(typography::SUBTITLE),
-        space::horizontal(),
-        text(format!("{} available", cases.len()))
-            .size(typography::SMALL)
-            .style(colors::muted),
-    ]
-    .align_y(Alignment::Center);
-    let mut body = column![heading, list(items, "No load cases available")].spacing(sizes::INSET);
-    let status = if let Some(error) = &session.error {
-        Some(text(error.clone()).size(typography::SMALL).style(colors::error))
-    } else if session.loading {
-        Some(text("Loading deformed shape…").size(typography::SMALL).style(colors::muted))
-    } else {
-        None
-    };
-    if let Some(message) = status {
-        body = body.push(message);
-    }
-    let mut show = text_button("Show");
-    if session.selected.is_some() && !session.loading {
-        show = show.on_press(Message::Show);
-    }
-    Some(modal(
-        "Deformed shape",
-        (sizes::DEFORMED_DIALOG_WIDTH, sizes::DEFORMED_DIALOG_HEIGHT),
-        body.width(Fill),
-        show,
-        || Message::Close,
-    ))
+/// Renders the deformed shape selection modal when the session is open.
+pub(crate) fn view<'a>(model: &'a ViewModel, cases: &LoadsState) -> Option<Element<'a, Message>> {
+    let session = model.state().session.as_ref()?;
+    Some(result_modal(ResultModal {
+        title: "Deformed shape",
+        dimensions: (sizes::DEFORMED_DIALOG_WIDTH, sizes::DEFORMED_DIALOG_HEIGHT),
+        session,
+        cases,
+        loading_label: "Loading deformed shape…",
+        extra_controls: None,
+        on_select_case: Message::SelectCase,
+        on_show: Message::Show,
+        on_close: Message::Close,
+    }))
 }

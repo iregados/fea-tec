@@ -10,9 +10,10 @@ mod models;
 use crate::app::App;
 use crate::core::theme;
 
+/// Start the solver child or the desktop application.
 fn main() -> iced::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--solve")) {
-        if let Err(message) = features::run_modal::worker() {
+        if let Err(message) = core::data::run_solver_worker() {
             eprintln!("{message}");
             std::process::exit(1);
         }

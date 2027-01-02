@@ -5,7 +5,7 @@ use super::super::{
 };
 use crate::models::{
     NodeId, ProjectSnapshot, ShellId,
-    geometry::{Axes, Shell, ShellNodes},
+    geometry::{Shell, ShellNodes},
     load::{LoadCoordSystem, LoadCase},
 };
 
@@ -55,33 +55,6 @@ impl<'a> Element<'a> {
         q[2] -= case.self_weight_factor * self.weight_kn_m2;
         q
     }
-
-    /// Stream a single element in the requested axes. Rebuild once for recovery
-    /// across all cases so no element matrices survive sparse factorization.
-    fn process(
-        &self,
-        model: &ProjectSnapshot,
-        axes: impl Fn(NodeId) -> Axes,
-        mut emit: impl FnMut(usize, usize, f64),
-    ) -> Result<[f64; 4], Error> {
-        let position = |id: NodeId| model.nodes.get(id).expect("validated node").position;
-        let invalid = |_| Error::InvalidShell(self.id);
-        match self.shell.nodes {
-            ShellNodes::Triangle(ids) => {
-                let k = mitc3p::stiffness(ids.map(position), self.shell.local_axes, &self.material)
-                    .map_err(invalid)?;
-                mitc3p::lower(&k, ids.map(axes), &mut emit);
-                let [a, b, c] = k.corner_areas;
-                Ok([a, b, c, 0.0])
-            }
-            ShellNodes::Quad(ids) => {
-                let k = mitc4p::stiffness(ids.map(position), self.shell.local_axes, &self.material)
-                    .map_err(invalid)?;
-                mitc4p::lower(&k, ids.map(axes), &mut emit);
-                Ok(k.corner_areas)
-            }
-        }
-    }
 }
 
 pub(in crate::eng::fem_solver) fn assemble(
@@ -90,16 +63,47 @@ pub(in crate::eng::fem_solver) fn assemble(
     let model = problem.model;
     let element = Element::resolve(model, id)?;
     let ids = corner_ids(element.shell);
-    let dense_ids: Vec<usize> = ids
-        .iter()
-        .map(|&node_id| model.nodes.dense_index(node_id).ok_or(Error::InvalidNode(node_id)))
-        .collect::<Result<_, _>>()?;
-    let axes = |node_id: NodeId| model.nodes.get(node_id).expect("validated node").local_axes;
-    let areas = assembly.add_lower(equations, &dense_ids, |push| element.process(model, axes, push))?;
+    let n = ids.len();
+    let mut dense_ids = [0usize; 4];
+    let mut node_axes = [[[0.0; 3]; 3]; 4];
+    let mut positions = [[0.0; 3]; 4];
+    for (k, &node_id) in ids.iter().enumerate() {
+        let (idx, node) = model.nodes.get_indexed(node_id).ok_or(Error::InvalidNode(node_id))?;
+        dense_ids[k] = idx;
+        node_axes[k] = node.local_axes;
+        positions[k] = node.position;
+    }
+    let invalid = |_| Error::InvalidShell(id);
+    let areas = match element.shell.nodes {
+        ShellNodes::Triangle(_) => {
+            let k = mitc3p::stiffness(
+                [positions[0], positions[1], positions[2]],
+                element.shell.local_axes,
+                &element.material,
+            )
+            .map_err(invalid)?;
+            let mut emit = assembly.emitter(equations, &dense_ids[..n]);
+            mitc3p::lower(&k, [node_axes[0], node_axes[1], node_axes[2]], |i, j, v| emit.push(i, j, v));
+            emit.finish()?;
+            let [a, b, c] = k.corner_areas;
+            [a, b, c, 0.0]
+        }
+        ShellNodes::Quad(_) => {
+            let k = mitc4p::stiffness(positions, element.shell.local_axes, &element.material)
+                .map_err(invalid)?;
+            let mut emit = assembly.emitter(equations, &dense_ids[..n]);
+            mitc4p::lower(&k, node_axes, |i, j, v| emit.push(i, j, v));
+            emit.finish()?;
+            k.corner_areas
+        }
+    };
     for (column, case) in problem.cases.iter().enumerate() {
         let q = element.traction(case);
-        for ((&node_id, &dense_idx), area) in ids.iter().zip(&dense_ids).zip(areas) {
-            for (i, axis) in axes(node_id).into_iter().enumerate() {
+        if q == [0.0; 3] {
+            continue;
+        }
+        for ((&dense_idx, &axes), &area) in dense_ids[..n].iter().zip(&node_axes[..n]).zip(&areas[..n]) {
+            for (i, axis) in axes.into_iter().enumerate() {
                 rhs[(6 * dense_idx + i, column)] += area * dot(axis, q);
             }
         }
@@ -111,17 +115,22 @@ pub(in crate::eng::fem_solver) fn recover(
     problem: &Problem<'_>, id: ShellId, results: &mut [CaseResult],
 ) -> Result<(), Error> {
     let element = Element::resolve(problem.model, id)?;
-    let position = |node_id: NodeId| problem.model.nodes.get(node_id).expect("validated node").position;
-    let dense = |node_id: NodeId| problem.model.nodes.dense_index(node_id).expect("validated node");
     let invalid = |_| Error::InvalidShell(id);
     match element.shell.nodes {
         ShellNodes::Triangle(ids) => {
+            let mut dense = [0usize; 3];
+            let mut pos = [[0.0; 3]; 3];
+            for (k, &node_id) in ids.iter().enumerate() {
+                let (idx, node) = problem.model.nodes.get_indexed(node_id).ok_or(Error::InvalidNode(node_id))?;
+                dense[k] = idx;
+                pos[k] = node.position;
+            }
             let cases: Vec<_> = results
                 .iter()
-                .map(|r| ids.map(|node_id| r.displacements[dense(node_id)]))
+                .map(|r| dense.map(|idx| r.displacements[idx]))
                 .collect();
             let recovered = mitc3p::recover_resultants(
-                ids.map(position),
+                pos,
                 element.shell.local_axes,
                 &element.material,
                 &cases,
@@ -132,12 +141,19 @@ pub(in crate::eng::fem_solver) fn recover(
             }
         }
         ShellNodes::Quad(ids) => {
+            let mut dense = [0usize; 4];
+            let mut pos = [[0.0; 3]; 4];
+            for (k, &node_id) in ids.iter().enumerate() {
+                let (idx, node) = problem.model.nodes.get_indexed(node_id).ok_or(Error::InvalidNode(node_id))?;
+                dense[k] = idx;
+                pos[k] = node.position;
+            }
             let cases: Vec<_> = results
                 .iter()
-                .map(|r| ids.map(|node_id| r.displacements[dense(node_id)]))
+                .map(|r| dense.map(|idx| r.displacements[idx]))
                 .collect();
             let recovered = mitc4p::recover_resultants(
-                ids.map(position),
+                pos,
                 element.shell.local_axes,
                 &element.material,
                 &cases,

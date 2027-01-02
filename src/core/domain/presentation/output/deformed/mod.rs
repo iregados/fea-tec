@@ -4,4 +4,4 @@ pub(crate) mod shell;
 
 pub(crate) use frame as frame_deformed;
 pub(crate) use shell as shell_deformed;
-pub(crate) use scale::display_scale;
+pub(crate) use scale::build_view;

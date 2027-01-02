@@ -2,14 +2,19 @@ use iced::Element;
 
 use crate::app::{App, Signal};
 use crate::app::state::{LoadsState, SettingsState};
+use crate::core::components::loading_overlay;
 use crate::features::output::{deformed_shape, frame_diagram, shell_diagram};
 use crate::features::{frame_section, load, material, run_modal, run_report, shell_section};
 
+/// Render the active dialog and map its messages to application signals.
 pub(super) fn view<'a>(
     app: &'a App,
     settings: SettingsState,
     loads: &LoadsState,
 ) -> Option<Element<'a, Signal>> {
+    if let Some((name, start)) = app.project_file.loading() {
+        return Some(loading_overlay("Loading model", Some(name), start));
+    }
     let dark = settings.dark;
     material::view(dark, &app.material_form)
         .map(|el| el.map(Signal::Material))
@@ -19,8 +24,7 @@ pub(super) fn view<'a>(
             if let Some(start) = app.run_form.started() {
                 return Some(run_report::view(&app.run_report, start).map(|()| Signal::Tick));
             }
-            let cases = loads;
-            if let Some((start, end, cases, error)) = app.run_form.completion(cases) {
+            if let Some((start, end, cases, error)) = app.run_form.completion(loads) {
                 return Some(
                     run_report::completed(
                         &app.run_report,
@@ -33,7 +37,7 @@ pub(super) fn view<'a>(
                     .map(|()| Signal::RunModal(run_modal::Message::Close)),
                 );
             }
-            run_modal::view(&app.run_form, cases, app.locker.busy() || app.project_file.is_busy())
+            run_modal::run_dialog(&app.run_form, loads, app.files_busy())
                 .map(|el| el.map(Signal::RunModal))
         })
         .or_else(|| {

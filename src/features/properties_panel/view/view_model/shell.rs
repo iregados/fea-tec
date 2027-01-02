@@ -8,10 +8,12 @@ impl ViewModel {
 
     pub(in crate::features::properties_panel::view) fn toggle_shell_geometry(&mut self) {
         self.properties.shell_geometry_collapsed = !self.properties.shell_geometry_collapsed;
+        self.properties.edits.error = None;
     }
 
     pub(in crate::features::properties_panel::view) fn toggle_shell_assignment(&mut self) {
         self.properties.shell_assignment_collapsed = !self.properties.shell_assignment_collapsed;
+        self.properties.edits.error = None;
     }
 
     pub(in crate::features::properties_panel::view) fn edit_shell_material(

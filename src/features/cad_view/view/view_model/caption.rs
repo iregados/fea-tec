@@ -1,13 +1,12 @@
 use std::fmt::Write;
 
+use crate::app::state::{
+    DeformedView, ElementReadout, FrameForceView, ModelState, ShellForceView, ViewportCaption,
+};
 use crate::core::domain::output::forces::{frame_force, shell_force};
-use crate::models::output::deformed::DeformedView;
-use crate::models::output::forces::frame_force::FrameForceView;
-use crate::models::output::forces::shell_force::ShellForceView;
-use crate::app::state::ModelState;
-use crate::models::viewport::{ElementReadout, ViewportCaption};
 
-pub(in super::super) fn caption(state: &ModelState) -> Option<ViewportCaption> {
+/// Builds the viewport caption and optional element readout for the active overlay.
+pub(in super::super) fn build_viewport_caption(state: &ModelState) -> Option<ViewportCaption> {
     let viewport = &state.viewport;
     if viewport.deformed.is_none() && viewport.frame_force.is_none() && viewport.shell_force.is_none() {
         let visible = viewport.visibility;
@@ -36,6 +35,7 @@ pub(in super::super) fn caption(state: &ModelState) -> Option<ViewportCaption> {
     )
 }
 
+/// Formats the caption and hovered frame readout for analysis result overlays.
 fn result_caption(
     deformed: Option<&DeformedView>,
     frame_force: Option<&FrameForceView>,

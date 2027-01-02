@@ -19,10 +19,17 @@ pub(super) fn system(
         }
     }
     if equations.count != 0 {
+        const SOLVE_BATCH: usize = 20;
         report(RunStage::Factoring { stored_entries: k.val().len() });
         let factor = k.sp_cholesky(Side::Lower).map_err(|_| Error::NotPositiveDefinite)?;
-        report(RunStage::Solving);
-        factor.solve_in_place(&mut u);
+        let total = cases.len();
+        let mut completed = 0;
+        while completed < total {
+            report(RunStage::Solving { completed, total });
+            let count = (total - completed).min(SOLVE_BATCH);
+            factor.solve_in_place(u.subcols_mut(completed, count));
+            completed += count;
+        }
     }
     Ok(u)
 }

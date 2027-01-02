@@ -1,75 +1,75 @@
-use std::time::Duration;
-
 use iced::Element;
-use iced::widget::{button, container, text, tooltip};
+use iced::widget::{button, tooltip};
 
-use crate::core::theme::{sizes, typography};
-use super::{Icon, icon::button_icon, style::tool_style};
+use super::{Icon, icon::button_icon, style::tool_style, tooltip::with_hint};
+use crate::core::theme::sizes;
 
-pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-
-pub(crate) fn icon_button<'a>(
+pub(crate) fn icon_button<'a, M: Clone + 'a>(
     dark: bool,
     shape: Icon,
-    hint: &'static str,
+    hint: &'a str,
     active: bool,
-    select: impl Fn() + 'a,
-) -> Element<'a, ()> {
-    button_with_hint(dark, shape, hint, tooltip::Position::Bottom, active, Some(select))
+    on_press: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
+    toggle_icon_button(dark, shape, hint, active, Some(on_press))
 }
 
-pub(crate) fn toggle_icon_button<'a>(
+pub(crate) fn toggle_icon_button<'a, M: Clone + 'a>(
     dark: bool,
     shape: Icon,
-    hint: &'static str,
+    hint: &'a str,
     active: bool,
-    select: Option<impl Fn() + 'a>,
-) -> Element<'a, ()> {
-    button_with_hint(dark, shape, hint, tooltip::Position::Bottom, active, select)
+    on_press: Option<impl Fn() -> M + 'a>,
+) -> Element<'a, M> {
+    button_with_hint(dark, shape, hint, tooltip::Position::Bottom, active, on_press)
 }
 
-pub(crate) fn action_button<'a>(
+pub(crate) fn action_button<'a, M: Clone + 'a>(
     dark: bool,
     shape: Icon,
-    hint: &'static str,
-    select: Option<impl Fn() + 'a>,
-) -> Element<'a, ()> {
-    button_with_hint(dark, shape, hint, tooltip::Position::Bottom, false, select)
+    hint: &'a str,
+    on_press: Option<impl Fn() -> M + 'a>,
+) -> Element<'a, M> {
+    toggle_icon_button(dark, shape, hint, false, on_press)
 }
 
-pub(crate) fn tool_button<'a>(
+pub(crate) fn tool_button<'a, M: Clone + 'a>(
     dark: bool,
-    label: &'static str,
+    hint: &'a str,
     shape: Icon,
     active: bool,
-    select: impl Fn() + 'a,
-) -> Element<'a, ()> {
-    button_with_hint(dark, shape, label, tooltip::Position::Right, active, Some(select))
+    on_press: impl Fn() -> M + 'a,
+) -> Element<'a, M> {
+    button_with_hint(
+        dark,
+        shape,
+        hint,
+        tooltip::Position::Right,
+        active,
+        Some(on_press),
+    )
 }
 
-fn button_with_hint<'a>(
+fn button_with_hint<'a, M: Clone + 'a>(
     dark: bool,
     shape: Icon,
-    hint: &'static str,
+    hint: &'a str,
     position: tooltip::Position,
     active: bool,
-    select: Option<impl Fn() + 'a>,
-) -> Element<'a, ()> {
-    let active = active && select.is_some();
-    let control = button(button_icon(dark, shape, select.is_some()))
+    on_press: Option<impl Fn() -> M + 'a>,
+) -> Element<'a, M> {
+    let active = active && on_press.is_some();
+    let control = button(button_icon(dark, shape, on_press.is_some()))
         .width(sizes::BUTTON_HEIGHT)
         .height(sizes::BUTTON_HEIGHT)
         .padding(sizes::ICON_PADDING)
         .style(tool_style(active));
-    tooltip(
-        match select {
-            Some(select) => control.on_press_with(select),
+    with_hint(
+        match on_press {
+            Some(on_press) => control.on_press_with(on_press),
             None => control,
         },
-        text(hint).size(typography::SMALL),
+        hint,
         position,
     )
-    .delay(TOOLTIP_DELAY)
-    .style(container::rounded_box)
-    .into()
 }

@@ -7,3 +7,6 @@ mod output;
 mod project;
 mod shortcuts;
 mod update;
+mod window;
+
+pub(super) use shortcuts::{Shortcut, subscription as shortcut_subscription};

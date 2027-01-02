@@ -1,15 +1,13 @@
 use std::cell::RefCell;
-use std::rc::Rc;
-use crate::core::DefinitionAction;
-use crate::models::utils::{EntityId, EntityStore};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 
-use crate::models::geometry::{FrameId, NodeId, ShellId};
-use crate::models::load::LoadCaseId;
-use crate::models::definitions::material::MaterialId;
-use crate::models::definitions::frame_section::FrameSectionId;
-use crate::models::selection::Object;
+use crate::app::state::{
+    EntityId, EntityStore, FrameId, FrameSectionId, LoadCaseId, MaterialId, NodeId, Object,
+    ShellId, ShellSectionId,
+};
+use crate::core::DefinitionAction;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Branch {
@@ -20,7 +18,7 @@ pub(crate) enum Branch {
     Materials,
     FrameSections,
     ShellSections,
-    ShellSection(crate::models::definitions::shell_section::ShellSectionId),
+    ShellSection(ShellSectionId),
     Cases,
     Geometry(Object),
     Material(MaterialId),
@@ -50,41 +48,53 @@ pub(crate) struct ViewModel {
     pub(super) shell_loads: Cursor<ShellId>,
 }
 
-// EntityStore removals can reorder dense entries. Cache only the sorted IDs for
-// the visible branch; `revision` invalidates on edits/loads and `source`
-// distinguishes stores across load cases within the same revision.
-struct Order<K> {
+// EntityStore removals can reorder dense entries. Cache only the sorted IDs per
+// store pointer; `revision` invalidates on edits/loads.
+struct SortedIdsCache<K> {
     revision: u64,
-    source: usize,
-    ids: Rc<[K]>,
+    by_source: HashMap<usize, Rc<[K]>>,
 }
 
-pub(super) struct Cursor<K>(RefCell<Option<Order<K>>>);
+impl<K> Default for SortedIdsCache<K> {
+    /// Create an empty sorted ID cache at revision zero.
+    fn default() -> Self {
+        Self { revision: 0, by_source: HashMap::new() }
+    }
+}
+
+pub(super) struct Cursor<K>(RefCell<SortedIdsCache<K>>);
 
 impl<K> Default for Cursor<K> {
+    /// Create an empty cursor cache.
     fn default() -> Self {
-        Self(RefCell::new(None))
+        Self(RefCell::new(SortedIdsCache::default()))
     }
 }
 
 impl<K: EntityId> Cursor<K> {
-    pub(super) fn entries<'a, T>(
+    /// Clear all cached sorted IDs.
+    pub(super) fn clear(&self) {
+        self.0.borrow_mut().by_source.clear();
+    }
+
+    /// Yield `(id, entry)` pairs for the visible row slice in sorted ID order.
+    pub(super) fn visible_entries<'a, T>(
         &self,
         items: &'a EntityStore<K, T>,
         revision: u64,
         rows: Range<usize>,
     ) -> impl Iterator<Item = (K, &'a T)> + use<'a, K, T> {
         let mut cache = self.0.borrow_mut();
-        let source = std::ptr::from_ref(items) as usize;
-        if cache.as_ref().is_some_and(|order| order.revision != revision || order.source != source) {
-            *cache = None;
+        if cache.revision != revision {
+            cache.by_source.clear();
+            cache.revision = revision;
         }
-        let order = cache.get_or_insert_with(|| {
+        let source = std::ptr::from_ref(items) as usize;
+        let ids = Rc::clone(cache.by_source.entry(source).or_insert_with(|| {
             let mut ids: Vec<_> = items.ids().collect();
             ids.sort_unstable();
-            Order { revision, source, ids: ids.into() }
-        });
-        let ids = Rc::clone(&order.ids);
+            ids.into()
+        }));
         rows.filter_map(move |row| {
             let id = *ids.get(row)?;
             Some((id, items.get(id)?))
@@ -93,34 +103,46 @@ impl<K: EntityId> Cursor<K> {
 }
 
 impl ViewModel {
+    /// Record the first visible row index from scroll events.
     pub(crate) fn scroll_to(&mut self, row: usize) {
         self.first_row = row;
     }
 
+    /// Return the first visible row index.
     pub(super) fn first_row(&self) -> usize {
         self.first_row
     }
 
+    /// Return whether a tree branch is currently expanded.
     pub(super) fn expanded(&self, branch: &Branch) -> bool {
         self.tree_toggles.contains(branch)
     }
 
+    /// Toggle a tree branch's expanded state.
     pub(super) fn toggle_branch(&mut self, branch: Branch) {
         if !self.tree_toggles.remove(&branch) {
             self.tree_toggles.insert(branch);
         }
     }
 
+    /// Collapse geometry branches and reset scroll after structural removals.
     pub(crate) fn geometry_removed(&mut self) {
+        self.scroll_to(0);
         self.tree_toggles
             .retain(|b| !matches!(b, Branch::Geometry(_)));
     }
 
+    /// Reset scroll, expansion state, and cached cursors when loading a new model.
     pub(crate) fn reset_for_model(&mut self) {
         self.scroll_to(0);
         self.tree_toggles.clear();
+        self.restraints.clear();
+        self.node_loads.clear();
+        self.frame_loads.clear();
+        self.shell_loads.clear();
     }
 
+    /// Apply local tree-panel UI messages.
     pub(crate) fn update(&mut self, message: Message) {
         match message {
             Message::ScrollTo(row) => self.scroll_to(row),

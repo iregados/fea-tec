@@ -1,4 +1,4 @@
-use crate::core::util::input::parse_optional_finite_array;
+use super::super::input::parse_optional_finite_array;
 use crate::models::load::{LoadCoordSystem, FrameLoadPatch};
 
 /// Converts frame load edits into a load patch.

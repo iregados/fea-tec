@@ -4,7 +4,7 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 
 use super::inertia::Inertia;
-use super::mesh::{AREA_EPS, SectionError, SectionMesh};
+use super::mesh::{SectionError, SectionMesh};
 use crate::core::util::is_positive;
 
 pub(super) struct Warping {
@@ -49,7 +49,7 @@ pub(super) fn evaluate(
         let p2 = [mesh.vertices[nodes[2]][0] - center[0], mesh.vertices[nodes[2]][1] - center[1]];
 
         let two_a = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
-        if two_a.abs() <= AREA_EPS {
+        if !is_positive(two_a.abs()) {
             continue;
         }
         let a = 0.5 * two_a.abs();

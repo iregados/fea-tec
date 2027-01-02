@@ -1,9 +1,9 @@
+use crate::app::state::DeformedFrame;
 use crate::core::domain::output::deformed::frame_deformed::display_controls;
 use iced::wgpu;
 
 use super::super::{STRIDE, instance_buffer};
 use super::{CURVE_STRIDE, DRAW_INTERVALS};
-use crate::models::output::deformed::DeformedFrame;
 
 pub(super) struct FrameBatch {
     pipeline: wgpu::RenderPipeline,
@@ -26,14 +26,7 @@ impl FrameBatch {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.count = 0;
-    }
-
-    pub(super) fn set_count(&mut self, count: usize) {
-        self.count = count as u32;
-    }
-
+    /// Uploads deformed frame cubic Bézier control points to the GPU.
     pub(super) fn upload(
         &mut self,
         device: &wgpu::Device,

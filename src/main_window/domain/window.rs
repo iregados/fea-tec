@@ -8,18 +8,11 @@ pub(crate) struct Bounds {
 }
 
 impl Layout {
-    pub(in crate::main_window) fn bounds(&self) -> Bounds {
-        Bounds {
-            size: (self.width, self.state.height),
-            position: self.position,
-        }
-    }
-
+    /// Record the maximized state and keep the last valid normal bounds for restoration.
     pub(in crate::main_window) fn remember_bounds(&mut self, bounds: Bounds, maximized: bool) {
         self.maximized = maximized;
         if !maximized && bounds.size.0 > 0.0 && bounds.size.1 > 0.0 {
-            (self.width, self.state.height) = bounds.size;
-            self.position = bounds.position;
+            self.bounds = bounds;
         }
     }
 }

@@ -11,5 +11,10 @@ pub(crate) fn apply_patch(mut load: NodeLoad, patch: NodeLoadPatch) -> Option<No
             *component = value;
         }
     }
+    normalize(load)
+}
+
+/// Keeps a node load only when at least one component is nonzero.
+pub(crate) fn normalize(load: NodeLoad) -> Option<NodeLoad> {
     (load.force != [0.0; 3] || load.moment != [0.0; 3]).then_some(load)
 }

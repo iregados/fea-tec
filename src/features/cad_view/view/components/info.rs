@@ -1,16 +1,19 @@
-use crate::core::domain::output::deformed::frame_deformed::magnitudes;
+use std::convert::Infallible;
+
 use iced::widget::{Column, column, container, row, text};
-use iced::{Element, Fill, Length, Length::FillPortion, alignment::Horizontal, border};
+use iced::{Element, Fill, Length, Length::FillPortion, alignment::Horizontal};
 
-use crate::core::components::tool_divider;
-use crate::core::theme::{colors, sizes, typography};
-use crate::models::output::deformed::INTERVALS as DEFORMED_INTERVALS;
-use crate::models::output::forces::frame_force::INTERVALS as FORCE_INTERVALS;
-use crate::app::state::ViewportState;
-use crate::models::viewport::ElementReadout;
+use crate::app::state::{DEFORMED_INTERVALS, ElementReadout, FORCE_INTERVALS, ViewportCaption, ViewportState};
+use crate::core::components::{overlay_card, tool_divider};
+use crate::core::domain::output::deformed::frame_deformed::magnitudes;
+use crate::core::theme::{sizes, typography};
 
-pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
-    let caption = viewport.caption.as_ref()?;
+/// Renders the top-left viewport caption and hovered frame result readout.
+pub(super) fn view<'a>(
+    viewport: &ViewportState,
+    caption: Option<&ViewportCaption>,
+) -> Option<Element<'a, Infallible>> {
+    let caption = caption?;
     let mut content = column![text(caption.header.clone()).size(typography::SMALL)];
     let mut width = Length::Shrink;
     match caption.readout {
@@ -20,7 +23,7 @@ pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
                 let stations = frame.samples.iter().enumerate().map(|(k, sample)| {
                     (k as f64 / FORCE_INTERVALS as f64, format!("{:.3}", sample.value))
                 });
-                content = push_readout(
+                content = append_frame_readout(
                     content,
                     frame.length_m,
                     (frame.max.distance_m, format!("{:.3}", frame.max.value)),
@@ -35,7 +38,7 @@ pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
                 let stations = magnitudes(frame).enumerate().map(|(k, value)| {
                     (k as f64 / DEFORMED_INTERVALS as f64, format!("{value:.5e}"))
                 });
-                content = push_readout(
+                content = append_frame_readout(
                     content,
                     frame.length_m,
                     (frame.max.distance_m, format!("{:.5e}", frame.max.value_m)),
@@ -46,30 +49,19 @@ pub(super) fn view<'a>(viewport: &ViewportState) -> Option<Element<'a, ()>> {
         }
         None => {}
     }
-    let card = container(content)
-        .width(width)
-        .padding(sizes::INSET)
-        .style(|theme| {
-            let palette = colors::get(theme);
-            container::Style::default()
-                .background(palette.panel)
-                .border(
-                    border::rounded(sizes::TOOL_RADIUS)
-                        .width(sizes::DIVIDER)
-                        .color(palette.line),
-                )
-        });
+    let card = overlay_card(content).width(width);
     Some(container(card).padding(sizes::INSET).into())
 }
 
-fn push_readout<'a>(
-    content: Column<'a, ()>,
+/// Appends extrema and station rows for a hovered frame to the info card.
+fn append_frame_readout<'a>(
+    content: Column<'a, Infallible>,
     length_m: f64,
     max: (f64, String),
     min: (f64, String),
     stations: impl Iterator<Item = (f64, String)>,
-) -> Column<'a, ()> {
-    let fraction_of = |distance_m: f64| if length_m > 0.0 { distance_m / length_m } else { 0.0 };
+) -> Column<'a, Infallible> {
+    let fraction_of = |distance_m: f64| distance_m / length_m;
     let extrema = column![
         readout_row("Max", max.0, max.1, fraction_of(max.0)),
         readout_row("Min", min.0, min.1, fraction_of(min.0)),
@@ -86,12 +78,13 @@ fn push_readout<'a>(
         .push(station_rows)
 }
 
+/// Renders a single row in the frame result readout table.
 fn readout_row(
     label: &'static str,
     distance_m: f64,
     value: String,
     fraction: f64,
-) -> Element<'static, ()> {
+) -> Element<'static, Infallible> {
     let number = |value: String, width| {
         text(value)
             .size(typography::SMALL)

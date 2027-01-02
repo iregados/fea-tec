@@ -2,13 +2,13 @@ use super::mesh::{SectionError, SectionMesh, triangle_area};
 
 /// Centroidal second moments of area (`L^4`), principal moments, and radii of gyration (`L`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Inertia {
-    pub(crate) i22: f64,
-    pub(crate) i33: f64,
-    pub(crate) i23: f64,
-    pub(crate) principal: [f64; 2],
-    pub(crate) principal_angle_rad: f64,
-    pub(crate) radii_of_gyration: [f64; 2],
+pub(super) struct Inertia {
+    pub(super) i22: f64,
+    pub(super) i33: f64,
+    pub(super) i23: f64,
+    pub(super) principal: [f64; 2],
+    pub(super) principal_angle_rad: f64,
+    pub(super) radii_of_gyration: [f64; 2],
 }
 
 /// Uses exact 3-midpoint triangle quadrature with the precomputed area and centroid.

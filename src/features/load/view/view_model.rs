@@ -1,15 +1,15 @@
-use crate::core::domain::load::case::protected;
-
 use super::super::domain::Session;
-use crate::models::load::{LoadCase, LoadCaseId, LoadName};
-use crate::models::utils::EntityStore;
+use crate::app::state::{LoadCaseId, LoadName};
+use crate::edit::model_ops::LoadDraftIds;
+
+pub(super) const NAME_FIELD: &str = "load-name";
 
 #[derive(Clone)]
 pub(crate) enum Message {
     Add,
     Select(usize),
-    Edit(String),
-    Delete(usize),
+    EditName(String),
+    Delete(usize, LoadCaseId),
     Save,
     Cancel,
 }
@@ -20,106 +20,83 @@ pub(crate) struct ViewModel {
 }
 
 impl ViewModel {
+    /// Report whether the load editor is visible.
     pub(crate) fn is_open(&self) -> bool {
         self.session.is_some()
     }
 
+    /// Target the name field only when the dialog renders it.
     pub(crate) fn focus_target(&self) -> Option<&'static str> {
-        self.session.is_some().then_some(super::NAME_FIELD)
+        self.session()?.editable_load().map(|_| NAME_FIELD)
     }
 
-    pub(crate) fn open(&mut self, items: &EntityStore<LoadCaseId, LoadCase>) {
-        let sorted = items
-            .iter_sorted()
-            .into_iter()
-            .map(|(id, c)| LoadName { id, name: c.name.clone() })
-            .collect();
-        self.session = Some(Session::new(sorted));
+    /// Open the load editor with an optional initial selection.
+    pub(crate) fn open_loads(&mut self, items: Vec<LoadName>, selected: Option<LoadCaseId>) {
+        self.session = Some(Session::new(items, selected));
     }
 
-    pub(crate) fn open_id(&mut self, items: &EntityStore<LoadCaseId, LoadCase>, id: LoadCaseId) {
-        let sorted = items
-            .iter_sorted()
-            .into_iter()
-            .map(|(cid, c)| LoadName { id: cid, name: c.name.clone() })
-            .collect();
-        let mut session = Session::new(sorted);
-        if let Some(index) = session.items.iter().position(|item| item.id == id) {
-            session.select(index);
-        }
-        self.session = Some(session);
-    }
-
-    pub(crate) fn open_new(&mut self, items: &EntityStore<LoadCaseId, LoadCase>) {
-        let sorted = items
-            .iter_sorted()
-            .into_iter()
-            .map(|(id, c)| LoadName { id, name: c.name.clone() })
-            .collect();
-        let mut session = Session::new(sorted);
-        session.add();
-        self.session = Some(session);
-    }
-
+    /// Discard the load drafts and close the dialog.
     pub(crate) fn cancel(&mut self) {
         self.session = None;
     }
 
+    /// Borrow the open session for rendering.
     pub(super) fn session(&self) -> Option<&Session> {
         self.session.as_ref()
     }
 
-    pub(crate) fn add(&mut self) {
-        if let Some(session) = self.session.as_mut() {
-            session.add();
+    /// Borrow the session allocator and names for a new load.
+    pub(crate) fn new_load_inputs(&mut self) -> Option<(&mut LoadDraftIds, &[LoadName])> {
+        let session = self.session.as_mut()?;
+        Some((&mut session.ids, &session.items))
+    }
+
+    /// Select the new load or show the allocation error.
+    pub(crate) fn add_load(&mut self, result: Result<LoadName, &'static str>) {
+        let Some(session) = &mut self.session else { return };
+        match result {
+            Ok(item) => {
+                session.items.push(item);
+                session.select_load(session.items.len() - 1);
+            }
+            Err(error) => session.error = Some(error),
         }
     }
 
-    pub(crate) fn select(&mut self, index: usize) {
-        if let Some(session) = self.session.as_mut() {
-            session.select(index);
+    /// Select a row in the load list.
+    pub(crate) fn select_load(&mut self, index: usize) {
+        if let Some(session) = &mut self.session {
+            session.select_load(index);
         }
     }
 
-    pub(crate) fn edit(&mut self, value: String) {
-        let Some(session) = self.session.as_mut() else { return };
-        let Some(index) = session.selected else { return };
-        if !protected(&session.items[index]) {
-            session.items[index].name = value;
-            session.error = None;
+    /// Keep the selected load name as typed until Save.
+    pub(crate) fn edit_load_name(&mut self, value: String) {
+        let Some(session) = &mut self.session else { return };
+        let Some(index) = session.editable_load() else { return };
+        session.items[index].name = value;
+        session.error = None;
+    }
+
+    /// Remove the draft or select the load whose assignments block deletion.
+    pub(crate) fn delete_load(&mut self, index: usize, validation: Result<(), &'static str>) {
+        let Some(session) = &mut self.session else { return };
+        match validation {
+            Ok(()) => session.delete_load(index),
+            Err(error) => self.show_load_error(Some(index), error),
         }
     }
 
-    /// Keep the case selected when its assignments prevent deletion.
-    pub(crate) fn delete(
-        &mut self,
-        index: usize,
-        validate: impl FnOnce(LoadCaseId) -> Result<(), &'static str>,
-    ) {
-        let Some(session) = self.session.as_mut() else { return };
-        let Some(item) = session.items.get(index) else { return };
-        if let Err(error) = validate(item.id) {
-            session.select(index);
+    /// Borrow the draft names for normalization and validation on Save.
+    pub(crate) fn load_drafts(&mut self) -> Option<&mut [LoadName]> {
+        Some(&mut self.session.as_mut()?.items)
+    }
+
+    /// Show feedback and select the affected load when available.
+    pub(crate) fn show_load_error(&mut self, index: Option<usize>, error: &'static str) {
+        if let Some(session) = &mut self.session {
+            session.selected = index.or(session.selected);
             session.error = Some(error);
-            return;
         }
-        session.delete(index);
-    }
-
-    /// Keep the draft open if the live assignments prevent saving.
-    pub(crate) fn save(&mut self, commit: impl FnOnce(&[LoadName]) -> Result<(), &'static str>) {
-        let Some(session) = self.session.as_mut() else { return };
-        if let Err((index, error)) =
-            crate::core::domain::form_validate::load_case::validate_names(&mut session.items)
-        {
-            session.select(index);
-            session.error = Some(error);
-            return;
-        }
-        if let Err(error) = commit(&session.items) {
-            session.error = Some(error);
-            return;
-        }
-        self.session = None;
     }
 }

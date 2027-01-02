@@ -1,23 +1,24 @@
 use iced::Element;
-use iced::widget::{column, text};
+use iced::widget::column;
 
 use super::super::view_model::{DimField, Message};
-use crate::core::components::input;
-use crate::core::theme::{sizes, typography};
+use crate::core::components::{field, input};
+use crate::core::theme::sizes;
 
-pub(super) fn inputs<'a>(
+/// Render the hollow circular dimensions in metres.
+pub(super) fn hollow_circular_dimensions<'a>(
     outer_diameter: &str,
     wall_thickness: &str,
 ) -> Element<'a, Message> {
     column![
-        column![
-            text("Outer diameter (D) [m]").size(typography::NORMAL),
+        field(
+            "Outer diameter (D) [m]",
             input("", outer_diameter).on_input(|v| Message::EditDim(DimField::OuterDiameter, v)),
-        ],
-        column![
-            text("Wall thickness (t) [m]").size(typography::NORMAL),
+        ),
+        field(
+            "Wall thickness (t) [m]",
             input("", wall_thickness).on_input(|v| Message::EditDim(DimField::WallThickness, v)),
-        ],
+        ),
     ]
     .spacing(sizes::FIELD_GAP)
     .into()

@@ -159,9 +159,14 @@ impl Atlas {
             let row = &mut dst[self.x..self.x + w];
             match image.content {
                 ct::SwashContent::Mask => row.copy_from_slice(&image.data[i * w..(i + 1) * w]),
-                _ => {
+                ct::SwashContent::Color => {
                     for (pixel, rgba) in row.iter_mut().zip(&image.data.as_chunks::<4>().0[i * w..]) {
                         *pixel = rgba[3];
+                    }
+                }
+                ct::SwashContent::SubpixelMask => {
+                    for (pixel, rgb) in row.iter_mut().zip(&image.data.as_chunks::<3>().0[i * w..]) {
+                        *pixel = rgb[0].max(rgb[1]).max(rgb[2]);
                     }
                 }
             }

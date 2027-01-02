@@ -1,8 +1,7 @@
 use std::sync::Arc;
 use iced::wgpu;
 
-use crate::models::geometry::{Node, NodeId, Shell, ShellId, ShellNodes};
-use crate::models::utils::EntityStore;
+use crate::app::state::{EntityStore, Node, NodeId, Shell, ShellId, ShellNodes};
 
 // Index the existing node positions. Moving nodes never changes connectivity.
 // Reserve two draft segments just before the committed perimeter range.
@@ -17,7 +16,7 @@ pub(super) struct ShellInteraction<'a> {
     pub(super) hover: Option<ShellId>,
 }
 
-pub(super) struct Batch {
+pub(super) struct ShellBatch {
     fill: wgpu::RenderPipeline,
     fill_bindings: wgpu::BindGroup,
     edges: wgpu::RenderPipeline,
@@ -29,9 +28,11 @@ pub(super) struct Batch {
     draft: Option<([u32; 4], u32)>,
     highlights: wgpu::Buffer,
     selected: Arc<Vec<ShellId>>,
+    selected_count: u32,
     hover: Option<u32>,
 }
 
+/// Writes face triangle indices and perimeter edge pairs for one shell.
 fn write_shell(
     shell: &Shell,
     nodes: &EntityStore<NodeId, Node>,
@@ -47,7 +48,8 @@ fn write_shell(
     edge.copy_from_slice([a, b, b, c, c, d, d, a].as_flattened());
 }
 
-fn buffer(device: &wgpu::Device, capacity: u32) -> wgpu::Buffer {
+/// Allocates a shell index/vertex buffer for `capacity` shells.
+fn create_shell_index_buffer(device: &wgpu::Device, capacity: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Shell faces and perimeters"),
         size: u64::from(capacity * (FACE + EDGE) + DRAFT) * BYTES,
@@ -78,7 +80,8 @@ pub(super) fn position_bind_group(
     })
 }
 
-impl Batch {
+impl ShellBatch {
+    /// Creates a new shell face and perimeter batch.
     pub(super) fn new(
         device: &wgpu::Device,
         uniforms: &wgpu::Buffer,
@@ -91,17 +94,19 @@ impl Batch {
         let edge_bindings = position_bind_group(device, &edges, uniforms, positions);
         Self {
             fill, fill_bindings, edges, edge_bindings,
-            indices: buffer(device, capacity),
+            indices: create_shell_index_buffer(device, capacity),
             capacity,
             count: 0,
             revision: (0, 0),
             draft: None,
-            highlights: buffer(device, capacity),
+            highlights: create_shell_index_buffer(device, capacity),
             selected: Arc::default(),
+            selected_count: 0,
             hover: None,
         }
     }
 
+    /// Rebinds the node positions storage buffer after capacity growth.
     pub(super) fn rebind_positions(
         &mut self,
         device: &wgpu::Device,
@@ -111,6 +116,7 @@ impl Batch {
         self.edge_bindings = position_bind_group(device, &self.edges, uniforms, positions);
     }
 
+    /// Uploads changed shell indices, selection highlights, and draft preview edges.
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -123,13 +129,14 @@ impl Batch {
         if self.revision != revision {
             self.count = 0;
             self.selected = Arc::default();
+            self.selected_count = 0;
             self.revision = revision;
         }
         let ShellInteraction { corners, selected, hover } = interaction;
         let count = shells.len() as u32;
         if count > self.capacity {
             self.capacity = count.next_power_of_two();
-            self.indices = buffer(device, self.capacity);
+            self.indices = create_shell_index_buffer(device, self.capacity);
             self.count = 0;
             self.draft = None;
         }
@@ -142,8 +149,9 @@ impl Batch {
             let len = selected.len() as u32;
             let bytes = u64::from(len) * u64::from(FACE + EDGE) * BYTES;
             if bytes > self.highlights.size() {
-                self.highlights = buffer(device, len.next_power_of_two());
+                self.highlights = create_shell_index_buffer(device, len.next_power_of_two());
             }
+            let mut written = 0u32;
             if let Some(size) = wgpu::BufferSize::new(bytes) {
                 let Some(mut data) = queue.write_buffer_with(&self.highlights, 0, size) else {
                     return;
@@ -151,12 +159,14 @@ impl Batch {
                 let (faces, edges) = data.split_at_mut((len * FACE) as usize * BYTES as usize);
                 let (faces, _) = faces.as_chunks_mut::<{ FACE as usize * BYTES as usize }>();
                 let (edges, _) = edges.as_chunks_mut::<{ EDGE as usize * BYTES as usize }>();
-                for (&id, (face, edge)) in selected.iter().zip(faces.iter_mut().zip(edges)) {
+                for &id in selected.iter() {
                     if let Some(shell) = shells.get(id) {
-                        write_shell(shell, nodes, face, edge);
+                        write_shell(shell, nodes, &mut faces[written as usize], &mut edges[written as usize]);
+                        written += 1;
                     }
                 }
             }
+            self.selected_count = written;
             self.selected = selected;
         }
         let draft = match *corners {
@@ -221,11 +231,11 @@ impl Batch {
             if let Some(i) = self.hover {
                 pass.draw_indexed(i * FACE..(i + 1) * FACE, 0, 1..2);
             }
-            if !self.selected.is_empty() {
+            if self.selected_count > 0 {
                 pass.set_index_buffer(self.highlights.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.selected.len() as u32 * FACE, 0, 2..3);
+                pass.draw_indexed(0..self.selected_count * FACE, 0, 2..3);
                 if show_preview {
-                    pass.draw_indexed(0..self.selected.len() as u32 * FACE, 0, 3..4);
+                    pass.draw_indexed(0..self.selected_count * FACE, 0, 3..4);
                 }
             }
         }
@@ -245,13 +255,13 @@ impl Batch {
                 let first = draft_edges + i * shell_edges;
                 pass.draw(6..12, first..first + shell_edges);
             }
-            if !self.selected.is_empty() {
+            if self.selected_count > 0 {
                 let len = self.selected.len() as u32;
                 let sel_offset = u64::from(len * FACE) * BYTES;
                 pass.set_vertex_buffer(0, self.highlights.slice(sel_offset..));
-                pass.draw(12..18, 0..len * shell_edges);
+                pass.draw(12..18, 0..self.selected_count * shell_edges);
                 if show_preview {
-                    pass.draw(18..24, 0..len * shell_edges);
+                    pass.draw(18..24, 0..self.selected_count * shell_edges);
                 }
             }
         }

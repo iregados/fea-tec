@@ -1,22 +1,29 @@
 use iced::{wgpu, widget::shader};
 
 use super::{
-    Pipeline, STRIDE, deformed, extruded, frame_diagram, labels, shell_contour, shells,
+    Pipeline, STRIDE, deformed,
+    deformed::DeformedBatch,
+    extruded::{EXTRUDED_MSAA_SAMPLES, ExtrudedBatch},
+    frame_diagram::FrameDiagramBatch,
+    labels::LabelBatch,
     loads::{FrameBatch, NodeBatch, ShellBatch},
     local_axes::LocalAxesBatch,
     restraints::RestraintBatch,
     selection::{SelectionFlags, instance_buffer},
+    shell_contour::{SHELL_CONTOUR_DIVS, ShellContourBatch},
+    shells::ShellBatch as MeshShellBatch,
 };
 use crate::core::theme;
 
 impl shader::Pipeline for Pipeline {
+    /// Compiles all CAD viewport WGSL pipelines and allocates persistent GPU buffers.
     fn new(device: &wgpu::Device, _: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let mut source = theme::viewport_constants();
         source.push_str(&format!(
             "\nconst CURVE_INTERVALS = {}.0;\nconst SHELL_PATCH_DIVS: u32 = {}u;\nconst SHELL_CONTOUR_DIVS: u32 = {}u;\n",
             deformed::DRAW_INTERVALS,
             deformed::SHELL_PATCH_DIVS,
-            shell_contour::SHELL_CONTOUR_DIVS,
+            SHELL_CONTOUR_DIVS,
         ));
         source.push_str(include_str!("../grid.wgsl"));
         source.push_str(include_str!("../deformed.wgsl"));
@@ -128,7 +135,7 @@ impl shader::Pipeline for Pipeline {
                 module: &module,
                 entry_point: Some("extruded_vertex"),
                 compilation_options: Default::default(),
-                buffers: &extruded::ExtrudedBatch::LAYOUTS,
+                buffers: &ExtrudedBatch::LAYOUTS,
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -137,25 +144,35 @@ impl shader::Pipeline for Pipeline {
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: EXTRUDED_MSAA_SAMPLES,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("extruded_fragment"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: coverage,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview: None,
             cache: None,
         });
+        let extruded_blit_pipeline = make_pipeline(
+            "shell_contour_blit_vertex",
+            "extruded_blit_fragment",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            &[],
+        );
         let node_load = make_pipeline("node_load_vertex", "node_load_fragment", coverage, &[NodeBatch::LAYOUT]);
         let distributed = make_pipeline("frame_load_vertex", "distributed_load_fragment", coverage, &[FrameBatch::LAYOUT]);
         let shell_load = make_pipeline("shell_load_vertex", "distributed_load_fragment", coverage, &[ShellBatch::LAYOUT]);
         let label_pipeline = build(
-            "label_vertex", "label_fragment", coverage, &[labels::Batch::LAYOUT],
+            "label_vertex", "label_fragment", coverage, &[LabelBatch::LAYOUT],
             wgpu::PrimitiveTopology::TriangleStrip,
         );
         let shell_contour_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -217,14 +234,14 @@ impl shader::Pipeline for Pipeline {
             endpoints: instance_buffer(device, 256 * 2 * STRIDE),
             frame_flags: SelectionFlags::new(device, 256),
             frame_count: 0,
-            shells: shells::Batch::new(device, &uniforms, &positions, bind(&fill), fill, edges),
-            shell_contour: shell_contour::Batch::new(
+            shells: MeshShellBatch::new(device, &uniforms, &positions, bind(&fill), fill, edges),
+            shell_contour: ShellContourBatch::new(
                 device, format, &uniforms, shell_contour_pipeline, shell_contour_blit_pipeline,
             ),
-            extruded: extruded::ExtrudedBatch::new(
-                device, &uniforms, &positions, extruded_pipeline,
+            extruded: ExtrudedBatch::new(
+                device, format, &uniforms, &positions, extruded_pipeline, extruded_blit_pipeline,
             ),
-            deformed: deformed::Batch::new(
+            deformed: DeformedBatch::new(
                 device,
                 &uniforms,
                 bind(&deformed),
@@ -233,13 +250,13 @@ impl shader::Pipeline for Pipeline {
                 bind(&deformed_shell_edge),
                 deformed_shell_edge,
             ),
-            frame_diagram: frame_diagram::Batch::new(device, bind(&frame_diagram), frame_diagram),
+            frame_diagram: FrameDiagramBatch::new(device, bind(&frame_diagram), frame_diagram),
             restraints: RestraintBatch::new(device, bind(&restraint_pipeline), restraint_pipeline),
             local_axes: LocalAxesBatch::new(device, bind(&local_axes_pipeline), local_axes_pipeline),
             node_loads: NodeBatch::new(device, bind(&node_load), node_load),
             frame_loads: FrameBatch::new(device, bind(&distributed), distributed),
             shell_loads: ShellBatch::new(device, bind(&shell_load), shell_load),
-            labels: labels::Batch::new(label_pipeline),
+            labels: LabelBatch::new(label_pipeline),
             node_bindings: bind(&node_pipeline),
             node_pipeline,
             positions,
@@ -254,6 +271,7 @@ impl shader::Pipeline for Pipeline {
     }
 }
 
+/// Allocates a GPU vertex/storage buffer for node world positions.
 pub(super) fn position_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Node positions"),

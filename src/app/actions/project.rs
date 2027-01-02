@@ -4,22 +4,16 @@ use std::sync::Arc;
 use iced::Task;
 
 use crate::app::App;
-use crate::features::{app_bar, model_locker, project_file};
+use crate::features::{app_bar, project_file};
 use crate::models::ProjectSnapshot;
 
 impl App {
-    /// Clear visible results before requesting an unlock.
-    pub(in crate::app) fn unlock_model(&mut self) -> Task<model_locker::Message> {
-        self.clear_results();
-        self.locker.unlock()
-    }
-
     /// Start a file operation when the project is available.
     pub(in crate::app) fn handle_file_action(
         &mut self,
         action: app_bar::FileAction,
     ) -> Task<project_file::Message> {
-        if self.locker.busy() || self.project_file.is_busy() {
+        if self.files_busy() {
             return Task::none();
         }
         if !matches!(action, app_bar::FileAction::Open) {
@@ -35,18 +29,34 @@ impl App {
         }
     }
 
+    /// Capture the current model for saving, analysis or output.
+    pub(super) fn snapshot_project(&self) -> ProjectSnapshot {
+        ProjectSnapshot {
+            nodes: (*self.geometry.nodes).clone(),
+            frames: (*self.geometry.frames).clone(),
+            shells: (*self.geometry.shells).clone(),
+            materials: (*self.definitions.materials).clone(),
+            frame_sections: (*self.definitions.frame_sections).clone(),
+            shell_sections: (*self.definitions.shell_sections).clone(),
+            restraints: (*self.assignments.restraints).clone(),
+            frame_properties: (*self.assignments.frame_assignments).clone(),
+            shell_properties: (*self.assignments.shell_assignments).clone(),
+            loads: (*self.assignments.loads).clone(),
+        }
+    }
+
     /// Install the opened model, reset the workspace and restore its lock.
     pub(in crate::app) fn apply_loaded_project(
         &mut self,
         path: PathBuf,
         snapshot: ProjectSnapshot,
         fingerprint: u64,
-    ) -> Task<model_locker::Message> {
+    ) -> Task<Result<Option<crate::core::domain::model_lock::ResultFile>, String>> {
         self.close_modals_and_cancel_interactions();
         self.selection.clear();
         self.clear_results();
 
-        let restore = self.locker.restore(path, fingerprint, &snapshot);
+        let restore = self.restore_lock(path, fingerprint, &snapshot);
         self.geometry.nodes = Arc::new(snapshot.nodes);
         self.geometry.frames = Arc::new(snapshot.frames);
         self.geometry.shells = Arc::new(snapshot.shells);

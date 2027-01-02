@@ -4,7 +4,7 @@ use iced::{Alignment, Element, border};
 use crate::core::theme::{colors, sizes, typography};
 
 pub(crate) fn field<'a, M: 'a>(
-    label: &'static str,
+    label: impl text::IntoFragment<'a>,
     control: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     column![text(label).size(typography::SMALL).style(colors::muted), control.into()]

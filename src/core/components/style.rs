@@ -24,7 +24,7 @@ pub(super) fn tool_style(active: bool) -> impl Fn(&iced::Theme, button::Status) 
     }
 }
 
-pub(super) fn muted_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
+pub(super) fn flat_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
     let palette = colors::get(theme);
     let background = match status {
         button::Status::Pressed => Some(palette.tool_pressed.into()),
@@ -36,18 +36,26 @@ pub(super) fn muted_button_style(theme: &iced::Theme, status: button::Status) ->
     } else {
         palette.muted
     };
+    button::Style {
+        background,
+        text_color,
+        border: border::rounded(sizes::TOOL_RADIUS),
+        ..Default::default()
+    }
+}
+
+pub(super) fn muted_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
+    let palette = colors::get(theme);
     let border_color = if matches!(status, button::Status::Hovered) {
         palette.muted
     } else {
         palette.line
     };
     button::Style {
-        background,
-        text_color,
         border: border::rounded(sizes::INPUT_RADIUS)
             .width(sizes::DIVIDER)
             .color(border_color),
-        ..Default::default()
+        ..flat_button_style(theme, status)
     }
 }
 
@@ -60,36 +68,34 @@ pub(super) fn scroll_style(
         style.container = container::Style::default();
         style.gap = None;
 
-        style.vertical_rail.background = None;
-        style.vertical_rail.border = border::Border::default();
-        style.vertical_rail.scroller.border = border::rounded(radius);
-        style.vertical_rail.scroller.background = match status {
+        let (vertical, horizontal) = match status {
             scrollable::Status::Dragged {
-                is_vertical_scrollbar_dragged: true,
+                is_vertical_scrollbar_dragged,
+                is_horizontal_scrollbar_dragged,
                 ..
-            } => palette.accent.into(),
+            } => (
+                is_vertical_scrollbar_dragged.then_some(palette.accent),
+                is_horizontal_scrollbar_dragged.then_some(palette.accent),
+            ),
             scrollable::Status::Hovered {
-                is_vertical_scrollbar_hovered: true,
+                is_vertical_scrollbar_hovered,
+                is_horizontal_scrollbar_hovered,
                 ..
-            } => palette.muted.into(),
-            _ => palette.line.into(),
+            } => (
+                is_vertical_scrollbar_hovered.then_some(palette.muted),
+                is_horizontal_scrollbar_hovered.then_some(palette.muted),
+            ),
+            _ => (None, None),
         };
-
-        style.horizontal_rail.background = None;
-        style.horizontal_rail.border = border::Border::default();
-        style.horizontal_rail.scroller.border = border::rounded(radius);
-        style.horizontal_rail.scroller.background = match status {
-            scrollable::Status::Dragged {
-                is_horizontal_scrollbar_dragged: true,
-                ..
-            } => palette.accent.into(),
-            scrollable::Status::Hovered {
-                is_horizontal_scrollbar_hovered: true,
-                ..
-            } => palette.muted.into(),
-            _ => palette.line.into(),
-        };
-
+        for (rail, color) in [
+            (&mut style.vertical_rail, vertical),
+            (&mut style.horizontal_rail, horizontal),
+        ] {
+            rail.background = None;
+            rail.border = border::Border::default();
+            rail.scroller.border = border::rounded(radius);
+            rail.scroller.background = color.unwrap_or(palette.line).into();
+        }
         style
     }
 }

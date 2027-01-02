@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use crate::app::state::Output;
-use crate::eng::post_processor::SolvedCase;
-use crate::models::{ProjectSnapshot, load::{LoadCase, LoadCaseId}, utils::EntityStore};
+use crate::app::state::{LoadCaseId, LoadsState, Output, ProjectSnapshot};
+use crate::eng::fem_solver::api::SolvedCase;
 
 pub(super) struct Session<Opt> {
     pub(super) selected: Option<LoadCaseId>,
@@ -21,6 +20,7 @@ pub(super) struct State<Opt> {
 }
 
 impl<Opt> Default for State<Opt> {
+    /// Creates an empty session state with no active request.
     fn default() -> Self {
         Self {
             session: None,
@@ -41,16 +41,19 @@ pub(super) struct ResultSession<Opt> {
     state: State<Opt>,
 }
 
-impl<Opt: Copy + Send + Sync + 'static> ResultSession<Opt> {
+impl<Opt: Copy + PartialEq + Send + Sync + 'static> ResultSession<Opt> {
+    /// Creates a new result session with the given case reader.
     pub(super) fn new(read_case: ReadCase) -> Self {
         Self { read_case, state: Default::default() }
     }
 
+    /// Returns whether the output dialog session is currently open.
     pub(super) fn is_open(&self) -> bool {
         self.state.session.is_some()
     }
 
-    pub(super) fn open(&mut self, cases: &EntityStore<LoadCaseId, LoadCase>, active: Option<LoadCaseId>, option: Opt) {
+    /// Opens the session, preselecting the active or first available load case.
+    pub(super) fn open(&mut self, cases: &LoadsState, active: Option<LoadCaseId>, option: Opt) {
         let active = active.filter(|id| cases.contains(*id));
         let selected = active.or_else(|| cases.iter_sorted().first().map(|(id, _)| *id));
         self.state.session = Some(Session {
@@ -61,43 +64,49 @@ impl<Opt: Copy + Send + Sync + 'static> ResultSession<Opt> {
         });
     }
 
+    /// Closes the session and discards any active request.
     pub(super) fn close(&mut self) {
         self.state.session = None;
         self.state.active_request = None;
     }
 
-    pub(super) fn clear(&mut self) {
+    /// Cancels any pending load request without closing the session.
+    pub(super) fn cancel_pending(&mut self) {
         self.state.active_request = None;
         if let Some(session) = self.state.session.as_mut() {
             session.loading = false;
         }
     }
 
+    /// Returns a read-only reference to the current session state.
     pub(super) fn state(&self) -> &State<Opt> {
         &self.state
     }
 
+    /// Selects a load case and clears any previous error when the selection changes.
     pub(super) fn select_case(&mut self, id: LoadCaseId) {
         let Some(session) = self.state.session.as_mut() else { return };
-        if session.loading {
+        if session.loading || session.selected == Some(id) {
             return;
         }
         session.selected = Some(id);
         session.error = None;
     }
 
-    pub(super) fn set_option(&mut self, option: Opt) {
+    /// Selects an output option and clears any previous error when the option changes.
+    pub(super) fn select_option(&mut self, option: Opt) {
         let Some(session) = self.state.session.as_mut() else { return };
-        if session.loading {
+        if session.loading || session.option == option {
             return;
         }
         session.option = option;
         session.error = None;
     }
 
-    pub(super) fn show<V: Send + Sync + 'static>(
+    /// Starts an asynchronous load of the selected case using the given snapshot and builder.
+    pub(super) fn start_load<V: Send + Sync + 'static>(
         &mut self,
-        snapshot: impl FnOnce() -> Option<(PathBuf, ProjectSnapshot)>,
+        snapshot: Option<(PathBuf, ProjectSnapshot)>,
         build: impl FnOnce(SolvedCase<'_>, Opt) -> Result<V, String> + Send + 'static,
     ) -> Task<(u64, Result<Output<V>, String>)> {
         let Some(session) = self.state.session.as_mut() else { return Task::none() };
@@ -106,7 +115,7 @@ impl<Opt: Copy + Send + Sync + 'static> ResultSession<Opt> {
         }
         let Some(case) = session.selected else { return Task::none() };
         let option = session.option;
-        let Some((path, model)) = snapshot() else {
+        let Some((path, model)) = snapshot else {
             session.error = Some("Save the model and run analysis before viewing output.".into());
             return Task::none();
         };
@@ -118,18 +127,17 @@ impl<Opt: Copy + Send + Sync + 'static> ResultSession<Opt> {
         let read_case = self.read_case;
         Task::perform(
             async move {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let result = read_case(&path, &model, case).map_err(|e| e.to_string())?;
-                    build(result, option)
-                }))
-                .unwrap_or_else(|_| Err("Could not read analysis output.".into()));
+                let result = read_case(&path, &model, case)
+                    .map_err(|e| e.to_string())
+                    .and_then(|result| build(result, option));
                 result.map(|view| Output { case, view: Arc::new(view) })
             },
             move |result| (request_id, result),
         )
     }
 
-    pub(super) fn finish<V>(&mut self, request_id: u64, result: Result<Output<V>, String>) -> Option<Output<V>> {
+    /// Completes an asynchronous load, closing the session on success or recording the error.
+    pub(super) fn complete_load<V>(&mut self, request_id: u64, result: Result<Output<V>, String>) -> Option<Output<V>> {
         if self.state.active_request != Some(request_id) {
             return None;
         }

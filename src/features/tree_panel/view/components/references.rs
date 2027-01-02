@@ -1,58 +1,64 @@
-use super::super::super::domain::summary;
 use std::ops::Range;
 
-use crate::models::load::{LoadCase, LoadCaseId};
-use crate::models::utils::EntityStore;
+use super::super::view_model::{Branch, ViewModel};
+use super::panel::{Row, reference_row};
+use crate::app::state::{ModelState, Object};
 
-use super::{
-    Branch, NodeId, Object, Objects, Restraint, Row, ViewModel, format_frame_load,
-    format_node_load, format_shell_load, reference,
-};
-
-pub(super) fn fill(
+/// Populate visible restraint and load assignment reference rows in the tree.
+pub(super) fn fill_reference_branches(
     groups: &mut [Row<'_>],
     visible: Range<usize>,
     model: &ViewModel,
-    objects: &Objects<'_>,
-    restraints: &EntityStore<NodeId, Restraint>,
-    loads: &EntityStore<LoadCaseId, LoadCase>,
-    revision: u64,
+    state: &ModelState,
 ) {
-    let Objects { nodes, frames, shells } = objects;
-    visit(groups, &mut 0, &visible, &|id, rows| match id {
-        Branch::Restraints => model.restraints.entries(restraints, revision, rows)
+    let nodes = &state.geometry.nodes;
+    let frames = &state.geometry.frames;
+    let shells = &state.geometry.shells;
+    let restraints = &state.assignments.restraints;
+    let loads = &state.assignments.loads;
+    let revision = state.revision;
+    populate_reference_rows(groups, &mut 0, &visible, &|id, rows| match id {
+        Branch::Restraints => model
+            .restraints
+            .visible_entries(restraints, revision, rows)
             .map(|(i, r)| {
-                let label = nodes.get(i).map_or("?", |n| n.label.as_str());
-                reference(Object::Node(i), format!("Node {label} · {}", summary(*r)))
+                let label = nodes.get(i).expect("valid restraint node").label.as_str();
+                reference_row(Object::Node(i), format!("Node {label} · {}", state.restraint_summary(*r)))
             })
             .collect(),
         Branch::NodeLoads(id) => {
-            let Some(case) = loads.get(*id) else { return Vec::new() };
-            model.node_loads.entries(&case.node_loads, revision, rows)
+            let case = loads.get(*id).expect("valid load case");
+            model
+                .node_loads
+                .visible_entries(&case.node_loads, revision, rows)
                 .map(|(i, load)| {
-                    let node_label = nodes.get(i).map_or("?", |n| n.label.as_str());
-                    let label = format!("Node {node_label} · {}", format_node_load(*load));
-                    reference(Object::Node(i), label)
+                    let node_label = nodes.get(i).expect("valid load node").label.as_str();
+                    let label = format!("Node {node_label} · {}", state.node_load_summary(*load));
+                    reference_row(Object::Node(i), label)
                 })
                 .collect()
         }
         Branch::FrameLoads(id) => {
-            let Some(case) = loads.get(*id) else { return Vec::new() };
-            model.frame_loads.entries(&case.frame_loads, revision, rows)
+            let case = loads.get(*id).expect("valid load case");
+            model
+                .frame_loads
+                .visible_entries(&case.frame_loads, revision, rows)
                 .map(|(i, load)| {
-                    let frame_label = frames.get(i).map_or("?", |f| f.label.as_str());
-                    let label = format!("Frame {frame_label} · {}", format_frame_load(*load));
-                    reference(Object::Frame(i), label)
+                    let frame_label = frames.get(i).expect("valid load frame").label.as_str();
+                    let label = format!("Frame {frame_label} · {}", state.frame_load_summary(*load));
+                    reference_row(Object::Frame(i), label)
                 })
                 .collect()
         }
         Branch::ShellLoads(id) => {
-            let Some(case) = loads.get(*id) else { return Vec::new() };
-            model.shell_loads.entries(&case.shell_loads, revision, rows)
+            let case = loads.get(*id).expect("valid load case");
+            model
+                .shell_loads
+                .visible_entries(&case.shell_loads, revision, rows)
                 .map(|(i, load)| {
-                    let shell_label = shells.get(i).map_or("?", |s| s.label.as_str());
-                    let label = format!("Shell {shell_label} · {}", format_shell_load(*load));
-                    reference(Object::Shell(i), label)
+                    let shell_label = shells.get(i).expect("valid load shell").label.as_str();
+                    let label = format!("Shell {shell_label} · {}", state.shell_load_summary(*load));
+                    reference_row(Object::Shell(i), label)
                 })
                 .collect()
         }
@@ -62,7 +68,8 @@ pub(super) fn fill(
 
 // Walk the existing tree in display order, including spacers for geometry.
 // Each assignment occupies exactly one row and has no children.
-fn visit<'a>(
+/// Walk expanded tree rows and populate visible slices of reference branches.
+fn populate_reference_rows<'a>(
     rows: &mut [Row<'a>],
     offset: &mut usize,
     visible: &Range<usize>,
@@ -73,8 +80,12 @@ fn visit<'a>(
         if row.expanded != Some(true) {
             continue;
         }
-        if let Some(id @ (Branch::Restraints | Branch::NodeLoads(_)
-            | Branch::FrameLoads(_) | Branch::ShellLoads(_))) = &row.id
+        if let Some(
+            id @ (Branch::Restraints
+            | Branch::NodeLoads(_)
+            | Branch::FrameLoads(_)
+            | Branch::ShellLoads(_)),
+        ) = &row.id
         {
             let count = row.count.unwrap_or_default();
             let start = visible.start.saturating_sub(*offset).min(count);
@@ -86,7 +97,7 @@ fn visit<'a>(
             *offset += count;
         } else {
             *offset += row.skipped.0;
-            visit(&mut row.children, offset, visible, build);
+            populate_reference_rows(&mut row.children, offset, visible, build);
             *offset += row.skipped.1;
         }
     }

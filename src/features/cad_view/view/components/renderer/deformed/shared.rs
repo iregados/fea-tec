@@ -5,19 +5,21 @@ use iced::wgpu;
 use super::super::STRIDE;
 use super::frame::FrameBatch;
 use super::shell::ShellBatch;
-use crate::models::output::deformed::DeformedView;
+use crate::app::state::DeformedView;
 
 pub(in super::super) const DRAW_INTERVALS: u32 = 20;
 pub(in super::super) const SHELL_PATCH_DIVS: u32 = 10;
 pub(super) const CURVE_STRIDE: u64 = 4 * STRIDE;
 
-pub(in super::super) struct Batch {
+pub(in super::super) struct DeformedBatch {
     frames: FrameBatch,
     shells: ShellBatch,
     uploaded: Weak<DeformedView>,
+    visible: bool,
 }
 
-impl Batch {
+impl DeformedBatch {
+    /// Creates a new deformed shape overlay batch.
     pub(in super::super) fn new(
         device: &wgpu::Device,
         uniforms: &wgpu::Buffer,
@@ -37,9 +39,11 @@ impl Batch {
                 shell_edge_pipeline,
             ),
             uploaded: Weak::new(),
+            visible: false,
         }
     }
 
+    /// Uploads deformed frame and shell geometry when the snapshot `Arc` changes.
     pub(in super::super) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -48,22 +52,24 @@ impl Batch {
         view: Option<&Arc<DeformedView>>,
     ) {
         let Some(view) = view else {
-            self.frames.clear();
-            self.shells.clear();
+            self.visible = false;
             return;
         };
-        let shape = &view.shape;
+        self.visible = true;
         if self.uploaded.strong_count() > 0 && self.uploaded.as_ptr() == Arc::as_ptr(view) {
-            self.frames.set_count(shape.frames.len());
-            self.shells.set_counts(&shape.shells);
             return;
         }
+        let shape = &view.shape;
         self.frames.upload(device, queue, &shape.frames, view.scale);
         self.shells.upload(device, queue, uniforms, &shape.shells, view.scale);
         self.uploaded = Arc::downgrade(view);
     }
 
+    /// Draws the deformed shell fill, shell edges, and frame curves when visible.
     pub(in super::super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.visible {
+            return;
+        }
         self.shells.draw(pass);
         self.frames.draw(pass);
     }

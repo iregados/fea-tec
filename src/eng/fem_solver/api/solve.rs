@@ -3,11 +3,10 @@ use crate::eng::RunStage;
 use crate::models::{ProjectSnapshot, load::LoadCaseId};
 use super::super::{
     CaseResult, Error, Problem, assembly::Assembly, equations,
-    frame::{loads as frame_loads, local_matrix},
+    frame::{frames, loads as frame_loads, local_matrix, valid_node_axes},
     loads, recovery, shell, solve,
 };
 
-use crate::eng::frame::{frames, valid_node_axes};
 
 /// Solve selected cases in model order, sharing one assembly and factorization.
 /// Run on a worker with a consistent model snapshot.
@@ -22,8 +21,8 @@ pub(crate) fn solve_linear(
         elements,
         cases: selected.len(),
     });
-    let cases: Vec<_> = selected.iter()
-        .filter_map(|&id| model.loads.get(id))
+    let cases: Vec<_> = model.loads.iter()
+        .filter_map(|(id, case)| selected.contains(&id).then_some(case))
         .collect();
     if cases.is_empty() || cases.len() != selected.len() {
         return Err(Error::InvalidSelection);
@@ -36,19 +35,26 @@ pub(crate) fn solve_linear(
     }
     let equations = equations::number(model)?;
     let mut rhs = loads::node(&problem)?;
-    let mut assembly = Assembly::default();
+    let shell_cap: usize = model.shells.values().map(|s| match s.nodes {
+        crate::models::geometry::ShellNodes::Triangle(_) => 171,
+        crate::models::geometry::ShellNodes::Quad(_) => 300,
+    }).sum();
+    let mut assembly = Assembly::with_capacity(78 * model.frames.len() + shell_cap);
     // Stream elements so local stiffness and rotation storage stays constant.
     for (completed, (frame_id, element)) in frames(model).enumerate() {
         report(RunStage::Assembling { completed, total: elements });
         let element = element?;
         let r = &element.rigidity;
-        frame_loads::distributed(&mut rhs, &problem, frame_id, element.length, r.weight_kn_m)?;
         let k = local_matrix::stiffness(r, element.length);
         let [a, b] = element.frame.nodes;
         let a_idx = model.nodes.dense_index(a).ok_or(Error::InvalidNode(a))?;
         let b_idx = model.nodes.dense_index(b).ok_or(Error::InvalidNode(b))?;
-        assembly.add_frame(&equations, [a_idx, b_idx], &k, element.principal_axes,
-            [element.start.local_axes, element.end.local_axes])?;
+        let node_axes = [element.start.local_axes, element.end.local_axes];
+        frame_loads::distributed(
+            &mut rhs, &problem, frame_id, [a_idx, b_idx],
+            element.length, r.weight_kn_m, element.frame.local_axes, node_axes,
+        )?;
+        assembly.add_frame(&equations, [a_idx, b_idx], &k, element.principal_axes, node_axes)?;
     }
 
     for (i, (shell_id, _)) in model.shells.iter().enumerate() {

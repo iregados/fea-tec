@@ -231,40 +231,47 @@ pub(super) fn prepare(
     Ok(prep)
 }
 
-pub(super) fn condense_bubble(k17: &[f64; 153]) -> Result<([f64; 120], [[f64; 15]; 2]), Error> {
+pub(super) fn bubble_map(k17: &[f64; 153]) -> Result<[[f64; 15]; 2], Error> {
     let k00 = k17[lower_idx(15, 15)];
     let k10 = k17[lower_idx(16, 15)];
     let k11 = k17[lower_idx(16, 16)];
     let det_b = k00 * k11 - k10 * k10;
-    if !det_b.is_finite() || det_b <= GEOM_TOL {
+    if k00 <= 0.0 || k11 <= 0.0 || !det_b.is_finite() || det_b <= GEOM_TOL * k00 * k11 {
         return Err(Error::Assembly);
     }
     let inv00 = k11 / det_b;
     let inv10 = -k10 / det_b;
     let inv11 = k00 / det_b;
 
-    let mut k_lower = [0.0; 120];
-    let mut bubble_map = [[0.0; 15]; 2];
+    let mut map = [[0.0; 15]; 2];
     for i in 0..15 {
         let a0 = k17[lower_idx(15, i)];
         let a1 = k17[lower_idx(16, i)];
-        let w0 = inv00 * a0 + inv10 * a1;
-        let w1 = inv10 * a0 + inv11 * a1;
-        bubble_map[0][i] = -w0;
-        bubble_map[1][i] = -w1;
+        map[0][i] = -(inv00 * a0 + inv10 * a1);
+        map[1][i] = -(inv10 * a0 + inv11 * a1);
+    }
+    Ok(map)
+}
+
+pub(super) fn condense_bubble(k17: &[f64; 153]) -> Result<[f64; 120], Error> {
+    let map = bubble_map(k17)?;
+    let mut k_lower = [0.0; 120];
+    for i in 0..15 {
+        let w0 = -map[0][i];
+        let w1 = -map[1][i];
         let row_off = i * (i + 1) / 2;
         for j in 0..=i {
             k_lower[row_off + j] = k17[row_off + j]
                 - (w0 * k17[lower_idx(15, j)] + w1 * k17[lower_idx(16, j)]);
         }
     }
-    Ok((k_lower, bubble_map))
+    Ok(k_lower)
 }
 
 /// Compute the 3-node MITC3+ stiffness matrix in 5-DOF-per-node local director coordinates.
 pub(crate) fn stiffness(nodes: [[f64; 3]; 3], axes: Axes, material: &ShellMaterial) -> Result<Matrix, Error> {
     let prep = prepare(nodes, axes, material)?;
-    let (k_lower, _) = condense_bubble(&prep.k17)?;
+    let k_lower = condense_bubble(&prep.k17)?;
 
     if k_lower.iter().any(|v| !v.is_finite()) {
         return Err(Error::Assembly);

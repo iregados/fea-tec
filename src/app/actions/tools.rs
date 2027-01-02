@@ -5,7 +5,7 @@ impl App {
     /// Clear an active transform after geometry changes.
     pub(in crate::app) fn cancel_transform(&mut self) {
         if matches!(self.tools.selection(), Some(Tool::Move | Tool::Copy | Tool::Divide)) {
-            self.transform.reset();
+            self.transform.reset_forms();
             self.tools.cancel();
         }
     }
@@ -16,7 +16,7 @@ impl App {
             return;
         }
         if matches!(tool, Tool::Copy | Tool::Move | Tool::Divide) {
-            self.transform.reset();
+            self.transform.reset_forms();
             self.bar.cancel();
         }
         self.cancel_creation();
@@ -35,7 +35,7 @@ impl App {
         self.cancel_creation();
         self.selection.cancel();
         self.bar.cancel();
-        self.display.close();
-        self.transform.reset();
+        self.display.close_popover();
+        self.transform.reset_forms();
     }
 }
